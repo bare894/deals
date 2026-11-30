@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -48,7 +48,7 @@ const FK = (id) => `https://www.flipkart.com/item-${id}/p/itm${id}?pid=PID${id.t
 function flipkartFetch() {
   const products = [
     { productBaseInfoV1: { title: 'Noise Airwave ENC Bluetooth Headset', productUrl: FK('a1'), imageUrls: { '400x400': 'https://rukminim2.flixcart.com/a1.jpg' }, flipkartSpecialPrice: { amount: 979 }, maximumRetailPrice: { amount: 3999 }, categoryPath: 'Audio & Video>Headphones', inStock: true } },
-    { productBaseInfoV1: { title: 'Obscure Wired Earphones', productUrl: FK('b2'), imageUrls: { '400x400': 'https://rukminim2.flixcart.com/b2.jpg' }, flipkartSellingPrice: { amount: 199 }, maximumRetailPrice: { amount: 999 }, categoryPath: 'Audio & Video>Headphones', inStock: true } },
+    { productBaseInfoV1: { title: 'Obscure Wired Earphones', productUrl: FK('b2'), imageUrls: { '400x400': 'https://rukminim2.flixcart.com/b2.jpg' }, flipkartSellingPrice: { amount: 249 }, maximumRetailPrice: { amount: 999 }, categoryPath: 'Audio & Video>Headphones', inStock: true } },
     { productBaseInfoV1: { title: 'Basmati Rice 5kg', productUrl: FK('c3'), imageUrls: {}, flipkartSellingPrice: { amount: 400 }, maximumRetailPrice: { amount: 900 }, categoryPath: 'Grocery>Staples', inStock: true } },
   ];
   const reviews = { a1: { ratingValue: 4.1, reviewCount: 967, ratingCount: 16100 }, b2: { ratingValue: 3.9, reviewCount: 12, ratingCount: 40 } };
@@ -124,12 +124,12 @@ test('the daily limit keeps the biggest discounts; the rest wait for another day
   await db.run("DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)");
   const ss = souledFetch({
     'green-sneakers': { price: 1000, spl_price: 0, mrp: 2000 },
-    'batman-mug': { price: 100, spl_price: 0, mrp: 1000 },
+    'batman-mug': { price: 250, spl_price: 0, mrp: 1000 },
     'plain-tee': { price: 700, spl_price: 0, mrp: 1000 },
   });
   const stats = await crawler([souledStoreSource({ fetch: ss.fetch })], { maxPostsPerSource: 1 }).runOnce({ force: true, now: clock });
   assert.deepEqual([stats.souledstore.posted, stats.souledstore.skipped.daily_limit], [1, 2]);
-  assert.deepEqual((await botDeals()).map((d) => d.title), ['Batman: Logo Coffee Mug']); // 90% off
+  assert.deepEqual((await botDeals()).map((d) => d.title), ['Batman: Logo Coffee Mug']); // 75% off
 });
 
 test('Flipkart: affiliate API, at least 50 reviews, no groceries, waits for its keys', async () => {
@@ -175,4 +175,36 @@ test('at most a few deals of one kind a day', async () => {
   };
   const stats = await crawler([souledStoreSource({ fetch })], { maxPerType: 2 }).runOnce({ force: true, now: clock + 9000 });
   assert.deepEqual([stats.souledstore.posted, stats.souledstore.skipped.similar_today], [2, 2]);
+});
+
+test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discounts only, merchandising groups ignored', async () => {
+  const product = (sku, name, price, mrp, cats, stock = 'IN_STOCK') => ({
+    sku, name, url_key: `item-${sku}`, stock_status: stock, mrp,
+    small_image: { url: `https://vsprod.vijaysales.com/media/${sku}.png?optimize=medium&fit=bounds&height=&width=&format=jpeg` },
+    categories: ['Products', ...cats].map((name) => ({ name })), price_range: { minimum_price: { final_price: { value: price } } },
+  });
+  const pages = [
+    [product('900001', ' Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 77499, 129490, ['Electronics', 'Laptops', 'Laptop buckets', 'TOP DEAL LAP'])],
+    [
+      product('900002', 'AO Smith Intelli Plus UV Water Purifier | 4', 9309, 13600, ['Small Home Appliances', 'Water Purifiers', 'Grand Electronics Sale', 'Under 2000']),
+      product('900003', 'Kenstar Air Cooler 90 L', 9000, 9000, ['Air Coolers']), // no discount
+      product('900004', 'Dyson Air Purifier HP07', 40000, 52900, ['Air Purifiers'], 'OUT_OF_STOCK'),
+      product('900005', 'vivo X500 Pro 5G (pre-book)', 5000, 199999, ['Smartphones']), // a booking amount
+      product('900006', ' Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 76999, 129490, ['Laptops']), // same product, another SKU
+    ],
+  ];
+  const calls = [];
+  const fetch = async (u) => {
+    calls.push(u);
+    const page = Number(decodeURIComponent(u).match(/currentPage:(\d+)/)[1]);
+    return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: pages.length }, items: pages[page - 1] } } }) };
+  };
+  const stats = await crawler([vijaySalesSource({ fetch })]).runOnce({ force: true, now: clock + 40 * DAY });
+  assert.equal(calls.length, 2, 'every catalogue page, nothing else');
+  assert.deepEqual(stats.vijaysales, { found: 5, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1, out_of_stock: 1, implausible_discount: 1 } });
+  const posted = (await botDeals()).filter((d) => d.store === 'Vijay Sales');
+  assert.deepEqual(posted.map((d) => [d.title, d.category, d.price_cents, d.full_price_cents, d.source_url]), [
+    ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'Electronics', 7749900, 12949000, 'https://www.vijaysales.com/p/900001/item-900001'],
+    ['AO Smith Intelli Plus UV Water Purifier', 'Home & Kitchen', 930900, 1360000, 'https://www.vijaysales.com/p/900002/item-900002'],
+  ]);
 });

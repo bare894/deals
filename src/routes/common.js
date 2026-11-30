@@ -7,6 +7,7 @@ export const APPROVED_STORES = {
   'amazon.in': 'Amazon', 'flipkart.com': 'Flipkart', 'meesho.com': 'Meesho', 'snapdeal.com': 'Snapdeal',
   'myntra.com': 'Myntra', 'tatacliq.com': 'Tata CLiQ', 'ajio.com': 'AJIO', 'jiomart.com': 'JioMart',
   'croma.com': 'Croma', 'nykaa.com': 'Nykaa', 'thesouledstore.com': 'The Souled Store',
+  'vijaysales.com': 'Vijay Sales', 'reliancedigital.in': 'Reliance Digital', 'uniqlo.com': 'Uniqlo',
 };
 
 /** The built-in stores plus the sites admins approved (Admin Mode → Stores). null = no allowlist. */

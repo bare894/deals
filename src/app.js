@@ -22,7 +22,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
-import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource } from './crawler.js';
+import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource, vijaySalesSource } from './crawler.js';
 
 export { HttpError };
 
@@ -93,7 +93,7 @@ export function createApp({
   alertJob = process.env.NODE_ENV === 'production',
   // The daily deal crawler, likewise (CRAWLER_ENABLED=0 turns it off). Tests pass their own sources.
   crawlJob = process.env.NODE_ENV === 'production' && process.env.CRAWLER_ENABLED !== '0',
-  crawlerSources = [souledStoreSource(), flipkartSource()],
+  crawlerSources = [souledStoreSource(), vijaySalesSource(), flipkartSource()],
   crawlerConfig = crawlerConfigFromEnv(),
 }) {
   const { route, match } = createRouter();

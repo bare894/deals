@@ -1,13 +1,13 @@
 // Daily deal crawler. Once a day (from 03:00 IST) it asks each store source for products, keeps the
 // ones that fit, and posts them as the ShareDeals Bot account, like a person posting a link:
-//   • a deal needs a discount (price below MRP) and a category we cover (CRAWLER_CATEGORIES);
+//   • a deal needs a discount (price below MRP, at most 80% off) and a category we cover (CRAWLER_CATEGORIES);
 //   • it needs at least CRAWLER_MIN_REVIEWS reviews, except from sources without reviews (Souled Store);
 //   • biggest discounts first, at most CRAWLER_MAX_POSTS new deals per source per day, and at most
 //     CRAWLER_MAX_PER_TYPE of one kind of product (five near-identical shoelaces aren't five deals);
 //   • a product already on the site isn't posted again; the bot's own deals get their price updated,
 //     and are marked expired when the discount ends (and live again if it comes back).
-// Sources: The Souled Store (its sitemap and public pricing endpoint, a slice of the catalogue a day)
-// and Flipkart (its affiliate API, when FLIPKART_AFFILIATE_ID/TOKEN are set). Admin: GET /api/admin/crawler.
+// Sources: The Souled Store (its sitemap and public pricing endpoint, a slice of the catalogue a day),
+// Vijay Sales (the public catalogue API its own pages use, whole catalogue daily) and Flipkart (its affiliate API, when FLIPKART_AFFILIATE_ID/TOKEN are set). Admin: GET /api/admin/crawler.
 
 import { safeFetch, guessCategory, decodeEntities } from './scrape.js';
 import { resolveLink, validateDealBody, validateOfferBody } from './routes/common.js';
@@ -102,6 +102,50 @@ export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
       item.imageUrl = [product.image].flat()[0] || metaContent(r.body, 'og:image');
       // Only the product type ("Men Low Top Sneakers"): the next crumb is the fandom ("Marvel Comics"…).
       item.labels = crumbs.slice(0, 1);
+    },
+  };
+}
+
+/**
+ * Vijay Sales: its whole catalogue (~5,900 products) from the public GraphQL API its product pages
+ * use, 200 a request. Prices are the site's own (final price and MRP). No reviews.
+ */
+export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages = 60 } = {}) {
+  const query = (page) =>
+    `{products(filter:{price:{from:"1"}},pageSize:${pageSize},currentPage:${page}){page_info{total_pages} items{sku name url_key stock_status mrp small_image{url} categories{name} price_range{minimum_price{final_price{value}}}}}}`;
+  // Category names that are merchandising groups, not product types ("Laptop buckets", "TOP DEAL LAP",
+  // "Under 2000", "10000-25000", "Digital Festive", "Gifts For Groom", "Don't Miss Out").
+  const promo = /^products$|bucket|deal|sale|offer|best ?sell|top |grand|new launch|trending|combo|under \d|\d\s*-\s*\d|festive|gift|miss out|exclusive|clearance|limited|arrival/i;
+  return {
+    key: 'vijaysales',
+    name: 'Vijay Sales',
+    needsReviews: false,
+    async list({ pause }) {
+      const items = [];
+      const seen = new Set(); // the same product is often listed under several SKUs
+      for (let page = 1, pages = 1; page <= Math.min(pages, maxPages); page++) {
+        const r = await fetch(`https://vsprod.vijaysales.com/graphql?query=${encodeURIComponent(query(page))}`, { maxBytes: 2_000_000, headers: { accept: 'application/json' } });
+        if (r.status !== 200) throw new Error(`catalogue page ${page}: HTTP ${r.status}`);
+        const data = JSON.parse(r.body).data?.products;
+        if (!data) throw new Error(`catalogue page ${page}: no products`);
+        pages = data.page_info?.total_pages || 1;
+        for (const p of data.items || []) {
+          const title = String(p.name || '').trim().replace(/\s*\|\s*\S{0,3}$/, '');
+          if (!p.sku || !p.url_key || seen.has(title.toLowerCase())) continue;
+          seen.add(title.toLowerCase());
+          items.push({
+            url: `https://www.vijaysales.com/p/${encodeURIComponent(p.sku)}/${encodeURIComponent(p.url_key)}`,
+            title, // some names end in a cut-off fragment ("… Water Purifier | 4"), trimmed above
+            imageUrl: String(p.small_image?.url || '').replace('height=&width=', 'height=500&width=500'),
+            price: Number(p.price_range?.minimum_price?.final_price?.value) || null,
+            mrp: Number(p.mrp) || null,
+            labels: (p.categories || []).map((c) => String(c.name || '').trim().replace(/^regular\s+/i, '')).filter((n) => n && !promo.test(n)),
+            inStock: p.stock_status === 'IN_STOCK',
+          });
+        }
+        await pause();
+      }
+      return items;
     },
   };
 }
@@ -232,6 +276,11 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       }
       if (!isDeal) {
         skip(item.inStock === false ? 'out_of_stock' : 'no_discount');
+        continue;
+      }
+      // Over 80% off is almost always a pre-booking token amount or a made-up MRP, not a deal.
+      if (item.price < item.mrp * 0.2) {
+        skip('implausible_discount');
         continue;
       }
       fresh.push({ item, link, discount: 1 - item.price / item.mrp });
