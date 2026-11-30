@@ -350,7 +350,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
    * One crawl. Once per IST day unless `force` (the admin "Run now"), or once ever per `key`
    * (CRAWLER_RUN_ONCE, so a restart doesn't repeat it). Resolves to the run's stats.
    */
-  async function runOnce({ force = false, key = null, now = Date.now() } = {}) {
+  async function runOnce({ force = false, key = null, only = null, now = Date.now() } = {}) {
     if (running) return running;
     running = (async () => {
       const day = istDate(now);
@@ -366,6 +366,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       try {
         const botId = await botUserId();
         for (const src of sources) {
+          if (only && !only.includes(src.key)) continue;
           if (src.missing) {
             stats[src.key] = { waiting: src.missing };
             continue;

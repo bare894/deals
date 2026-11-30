@@ -115,10 +115,11 @@ export function createApp({
   registerAlertRoutes(ctx);
   if (alertJob) scheduleAlertJob({ db, repo, push });
   if (crawlJob) crawler.schedule();
-  // One extra crawl soon after boot: set CRAWLER_RUN_ONCE to a new value (e.g. a date) in Railway.
-  const runOnceKey = String(process.env.CRAWLER_RUN_ONCE || '').trim();
+  // One extra crawl soon after boot: set CRAWLER_RUN_ONCE to a new value (e.g. a date) in Railway;
+  // "<value>@vijaysales,souledstore" runs only those sources.
+  const [runOnceKey, runOnly] = String(process.env.CRAWLER_RUN_ONCE || '').trim().split('@');
   if (crawlJob && runOnceKey) {
-    setTimeout(() => crawler.runOnce({ key: runOnceKey }).catch((err) => console.error(`[crawler] one-off run failed: ${err.message}`)), 30_000).unref();
+    setTimeout(() => crawler.runOnce({ key: runOnceKey, only: runOnly ? runOnly.split(',').map((s) => s.trim()) : null }).catch((err) => console.error(`[crawler] one-off run failed: ${err.message}`)), 30_000).unref();
   }
   registerHealthRoutes(ctx);
 
