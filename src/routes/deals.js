@@ -5,7 +5,7 @@ import { duplicateLinkError, storeConflictError } from '../repo.js';
 import { extractDealFields } from '../scrape.js';
 import { DOWNVOTE_REASONS, EXPIRE_VOTES, REPORT_REASONS, isMod, resolveLink, validateDealBody, validateOfferBody } from './common.js';
 
-export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scraper, resolveUrl, approvedStores, blocklist }) {
+export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scraper, resolveUrl, stores, blocklist }) {
   // ------------------------------------------------------------ discovery (§6, §7)
 
   route('GET', '/api/home', async ({ user }) => {
@@ -139,7 +139,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
    */
   route('POST', '/api/deals/prefill', { auth: true, active: true, maxBody: 1_000_000 }, async ({ body, user }) => {
     if (!isMod(user)) rateLimit('scrape', user.id); // staff seed deals in bulk
-    const link = await resolveLink(body.url, resolveUrl, approvedStores);
+    const link = await resolveLink(body.url, resolveUrl, await stores());
     const dup = await repo.findActiveOfferByHash(link.hash);
     if (dup) throw duplicateLinkError(dup);
     const dealId = Number(body.dealId) || 0;
@@ -170,7 +170,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
 
   route('POST', '/api/deals', { auth: true, active: true }, async ({ body, user }) => {
     if (!isMod(user)) rateLimit('submit', user.id);
-    const link = await resolveLink(body.url, resolveUrl, approvedStores);
+    const link = await resolveLink(body.url, resolveUrl, await stores());
     const deal = await validateDealBody(db, body);
     const offer = validateOfferBody(body);
     await blocklist.assertAllowed(link.url.href, link.resolved.href, deal.title, deal.details, offer.note);

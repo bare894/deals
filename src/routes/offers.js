@@ -5,11 +5,11 @@ import { HttpError } from '../http.js';
 import { duplicateLinkError } from '../repo.js';
 import { resolveLink, validateOfferBody } from './common.js';
 
-export function registerOfferRoutes({ route, db, repo, rateLimit, resolveUrl, approvedStores, blocklist }) {
+export function registerOfferRoutes({ route, db, repo, rateLimit, resolveUrl, stores, blocklist }) {
   route('POST', '/api/deals/:id/offers', { auth: true, active: true }, async ({ params, body, user }) => {
     rateLimit('submit', user.id);
     const dealId = Number(params.id);
-    const link = await resolveLink(body.url, resolveUrl, approvedStores);
+    const link = await resolveLink(body.url, resolveUrl, await stores());
     const offer = validateOfferBody(body);
     await blocklist.assertAllowed(link.url.href, link.resolved.href, offer.store, offer.note);
     const dup = await repo.findActiveOfferByHash(link.hash);

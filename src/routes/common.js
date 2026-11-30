@@ -9,6 +9,13 @@ export const APPROVED_STORES = {
   'croma.com': 'Croma', 'nykaa.com': 'Nykaa', 'thesouledstore.com': 'The Souled Store',
 };
 
+/** The built-in stores plus the sites admins approved (Admin Mode → Stores). null = no allowlist. */
+export async function storesWithExtras(db, builtIn = APPROVED_STORES) {
+  if (!builtIn) return null;
+  const rows = await db.all('SELECT domain, name FROM extra_stores ORDER BY lower(name)');
+  return { ...builtIn, ...Object.fromEntries(rows.map((r) => [r.domain, r.name])) };
+}
+
 function notApproved(approvedStores) {
   return new HttpError(400, `Deals can only be posted from ${Object.values(approvedStores).join(', ')}.`, { notApprovedStore: true });
 }

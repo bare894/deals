@@ -12,7 +12,7 @@ import { mailerFromEnv, signupNotifier } from './mailer.js';
 import { createPush } from './push.js';
 import { registerAlertRoutes, scheduleAlertJob } from './alerts.js';
 import { sizedImage } from '../public/meta.js';
-import { APPROVED_STORES, ROLE_RANK } from './routes/common.js';
+import { APPROVED_STORES, ROLE_RANK, storesWithExtras } from './routes/common.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDealRoutes } from './routes/deals.js';
 import { registerOfferRoutes } from './routes/offers.js';
@@ -106,7 +106,7 @@ export function createApp({
   const indexNow = createIndexNow({ db, baseUrl: (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), enabled: indexNowEnabled });
   const blocklist = createBlocklist(db);
   const crawler = createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl, approvedStores, sources: crawlerSources, config: crawlerConfig });
-  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, crawler };
+  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, stores: () => storesWithExtras(db, approvedStores), crawler };
   registerAuthRoutes(ctx);
   registerDealRoutes(ctx);
   registerOfferRoutes(ctx);
@@ -115,6 +115,11 @@ export function createApp({
   registerAlertRoutes(ctx);
   if (alertJob) scheduleAlertJob({ db, repo, push });
   if (crawlJob) crawler.schedule();
+  // One extra crawl soon after boot: set CRAWLER_RUN_ONCE to a new value (e.g. a date) in Railway.
+  const runOnceKey = String(process.env.CRAWLER_RUN_ONCE || '').trim();
+  if (crawlJob && runOnceKey) {
+    setTimeout(() => crawler.runOnce({ key: runOnceKey }).catch((err) => console.error(`[crawler] one-off run failed: ${err.message}`)), 30_000).unref();
+  }
   registerHealthRoutes(ctx);
 
   // ------------------------------------------------------------ responses

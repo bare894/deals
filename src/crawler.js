@@ -297,12 +297,15 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
     return stats;
   }
 
-  /** One crawl. Once per IST day unless `force` (the admin "Run now"). Resolves to the run's stats. */
-  async function runOnce({ force = false, now = Date.now() } = {}) {
+  /**
+   * One crawl. Once per IST day unless `force` (the admin "Run now"), or once ever per `key`
+   * (CRAWLER_RUN_ONCE, so a restart doesn't repeat it). Resolves to the run's stats.
+   */
+  async function runOnce({ force = false, key = null, now = Date.now() } = {}) {
     if (running) return running;
     running = (async () => {
       const day = istDate(now);
-      const runDate = force ? `${day} manual ${istNow(now).toISOString().slice(11, 23)}` : day;
+      const runDate = key ? `once ${key}` : force ? `${day} manual ${istNow(now).toISOString().slice(11, 23)}` : day;
       // Already ran today (here or on another server) → nothing to do, unless that run was cut off by a
       // restart (still "running" after 2 hours), in which case this one takes over.
       const claim =

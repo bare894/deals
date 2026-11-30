@@ -2053,6 +2053,7 @@ const ADMIN_TABS = [
   ['users', 'Users & roles', true],
   ['categories', 'Categories', true],
   ['blocked', 'Blocked words', true],
+  ['stores', 'Stores', true],
   ['feedback', 'Feedback', false],
   ['audit', 'Audit log', false],
 ];
@@ -2081,7 +2082,7 @@ async function adminPage({ params, query, alive }) {
       </div>`,
     );
   const reload = () => renderRoute();
-  const handlers = { reports: adminReports, expiry: adminExpiry, deals: adminDeals, comments: adminComments, users: adminUsers, categories: adminCategories, blocked: adminBlocked, feedback: adminFeedback, audit: adminAudit };
+  const handlers = { reports: adminReports, expiry: adminExpiry, deals: adminDeals, comments: adminComments, users: adminUsers, categories: adminCategories, blocked: adminBlocked, stores: adminStores, feedback: adminFeedback, audit: adminAudit };
   await handlers[tab]({ shell, query, alive, reload, summary });
 }
 
@@ -2429,6 +2430,41 @@ async function adminBlocked({ shell, alive, reload }) {
   });
   bindAdminActions($('#admin-body'), {
     remove: ({ id }) => modAction(() => api(`/api/admin/blocked-terms/${id}`, { method: 'DELETE' }), 'Removed from the list', reload),
+  });
+}
+
+async function adminStores({ shell, alive, reload }) {
+  const { builtIn, items } = await api('/api/admin/stores');
+  if (!alive()) return;
+  shell(html`<p class="muted" style="margin-top:0">Deals can be posted only from these websites. Add a site to allow deals on it, for example a subscription or app sale like Chess.com Premium. Subdomains are included (adding chess.com also allows www.chess.com). Removing a site stops new deals from it; deals already posted stay up.</p>
+    <form class="toolbar" id="store-add">
+      <input class="input" name="domain" placeholder="Website, e.g. chess.com" maxlength="200" required>
+      <input class="input" name="name" placeholder="Name shown, e.g. Chess.com" minlength="2" maxlength="40" required>
+      <button class="btn btn-primary">Add store</button>
+    </form>
+    <h2 style="font-size:17px;margin:20px 0 8px">Added by admins (${items.length})</h2>
+    ${items.length
+      ? html`<div class="table-wrap"><table>
+          <thead><tr><th>Store</th><th>Website</th><th>Added by</th><th></th></tr></thead>
+          <tbody>${items.map(
+            (s) => html`<tr>
+              <td><strong>${s.name}</strong></td>
+              <td>${s.domain}</td>
+              <td class="muted small">${s.by ? `@${s.by}` : 'Default list'}</td>
+              <td class="actions-cell"><button class="btn btn-sm" data-adm="remove" data-id="${s.id}">Remove</button></td>
+            </tr>`,
+          )}</tbody>
+        </table></div>`
+      : html`<p class="muted">No extra stores yet.</p>`}
+    <h2 style="font-size:17px;margin:20px 0 8px">Built in (${builtIn.length})</h2>
+    <p class="muted small" style="margin-top:0">${builtIn.map((s) => `${s.name} (${s.domain})`).join(', ')}</p>`);
+  $('#store-add').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    modAction(() => api('/api/admin/stores', { method: 'POST', body: { domain: f.namedItem('domain').value, name: f.namedItem('name').value } }), 'Store added', reload);
+  });
+  bindAdminActions($('#admin-body'), {
+    remove: ({ id }) => modAction(() => api(`/api/admin/stores/${id}`, { method: 'DELETE' }), 'Store removed', reload),
   });
 }
 

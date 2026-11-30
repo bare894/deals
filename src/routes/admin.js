@@ -1,6 +1,8 @@
 // Admin Mode (PRD §15). Every route is role-gated server-side by the router options.
 import { tx, slugify } from '../db.js';
 import { HttpError, cents, escapeLike, intParam, isUniqueViolation, str } from '../http.js';
+import { registrableDomain } from '../canonicalize.js';
+import { APPROVED_STORES } from './common.js';
 
 const MOD = { auth: true, role: 'moderator' };
 const ADMIN = { auth: true, role: 'admin' };
@@ -356,6 +358,46 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler }) {
     blockedBy: await blocklist.find(str(body.text, 'Text', { required: true, max: 2000 })),
   }));
 
+  // ------------------------------------------------------------ extra stores (Admin only)
+  // Sites approved on top of the built-in list, e.g. chess.com for subscription deals.
+
+  route('GET', '/api/admin/stores', ADMIN, async () => ({
+    builtIn: Object.entries(APPROVED_STORES).map(([domain, name]) => ({ domain, name })),
+    items: (await db.all('SELECT s.*, u.handle FROM extra_stores s LEFT JOIN users u ON u.id = s.created_by ORDER BY lower(s.name)')).map((s) => ({
+      id: s.id, domain: s.domain, name: s.name, by: s.handle || null, createdAt: s.created_at,
+    })),
+  }));
+
+  route('POST', '/api/admin/stores', ADMIN, async ({ body, user }) => {
+    const raw = str(body.domain, 'Website', { required: true, max: 200 }).toLowerCase();
+    let host;
+    try {
+      host = new URL(/^https?:\/\//.test(raw) ? raw : `https://${raw}`).hostname;
+    } catch {
+      throw new HttpError(400, 'Enter a website like chess.com');
+    }
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new HttpError(400, 'Enter a website like chess.com');
+    const domain = registrableDomain(host);
+    if (Object.hasOwn(APPROVED_STORES, domain)) throw new HttpError(409, `${APPROVED_STORES[domain]} is already a built-in store`);
+    const name = str(body.name, 'Store name', { required: true, min: 2, max: 40 });
+    try {
+      const { id } = await db.get('INSERT INTO extra_stores (domain, name, created_by, created_at) VALUES (?, ?, ?, ?) RETURNING id', domain, name, user.id, Date.now());
+      await repo.logAction(user.id, 'store', id, 'approve store', `${name} (${domain})`);
+      return { id, domain };
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new HttpError(409, 'That website is already approved');
+      throw err;
+    }
+  });
+
+  route('DELETE', '/api/admin/stores/:id', ADMIN, async ({ params, user }) => {
+    const row = await db.get('SELECT * FROM extra_stores WHERE id = ?', Number(params.id));
+    if (!row) throw new HttpError(404, 'Not on the list');
+    await db.run('DELETE FROM extra_stores WHERE id = ?', row.id);
+    await repo.logAction(user.id, 'store', row.id, 'remove store', `${row.name} (${row.domain})`);
+    return { ok: true };
+  });
+
   // ------------------------------------------------------------ feedback
 
   route('GET', '/api/admin/feedback', MOD, async ({ query }) => {
@@ -398,7 +440,7 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler }) {
       }
       if (r.target_type === 'user') return (await db.get('SELECT handle FROM users WHERE id = ?', r.target_id))?.handle;
       if (r.target_type === 'comment') return (await db.get('SELECT body FROM comments WHERE id = ?', r.target_id))?.body?.slice(0, 80);
-      if (r.target_type === 'blocked_term') return r.reason;
+      if (r.target_type === 'blocked_term' || r.target_type === 'store') return r.reason;
       return (await db.get('SELECT name FROM categories WHERE id = ?', r.target_id))?.name;
     };
     const items = [];

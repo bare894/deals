@@ -106,7 +106,7 @@ npm run make-admin -- --email you@example.com --handle yourname [--password '…
 
 ## 6. Posting rules
 
-- **Approved stores only:** Amazon.in, Flipkart, Meesho, Snapdeal, Myntra, Tata CLiQ, AJIO, JioMart, Croma and Nykaa. The list is `APPROVED_STORES` in `src/routes/common.js`.
+- **Approved stores only:** Amazon.in, Flipkart, Meesho, Snapdeal, Myntra, Tata CLiQ, AJIO, JioMart, Croma, Nykaa and The Souled Store are built in (`APPROVED_STORES` in `src/routes/common.js`). Admins add more sites in **Admin Mode → Stores** (table `extra_stores`, migration 13), e.g. subscription and app sales; **Chess.com** is added by default. Subdomains count; removing a site stops new posts only.
   - It's checked server-side for auto-fill, new deals and adding a store to a deal, so it covers the website, the extension and the API alike.
   - Matching uses the registrable domain, so subdomains like `dl.flipkart.com` are fine and look-alikes are refused.
   - Short links (`amzn.in`, `fkrt.it`, `bit.ly` …) are followed and judged by where they lead.

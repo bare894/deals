@@ -723,3 +723,31 @@ test('the web manifest names the Android app, for the "Get the app" banner', asy
   const m = await res.json();
   assert.deepEqual(m.related_applications.map((a) => [a.platform, a.id]), [['play', 'in.sharedeals.app']]);
 });
+
+test('admins approve extra stores (Chess.com by default) and deals can then be posted from them', async () => {
+  const { resolveLink, storesWithExtras } = await import('../src/routes/common.js');
+  const admin = client();
+  const poster = client();
+  await admin.login('admin@t.test');
+  await poster.login('poster');
+  const posting = async (url) => (await resolveLink(url, async (u) => u, await storesWithExtras(db))).storeKey;
+
+  // Migration 13 approves chess.com, subdomains included; unknown sites are still refused.
+  assert.equal(await posting('https://www.chess.com/membership'), 'chess.com');
+  await assert.rejects(posting('https://www.lichess.org/patron'), (err) => err.status === 400 && /Chess\.com/.test(err.message));
+
+  assert.equal((await poster.post('/api/admin/stores', { domain: 'lichess.org', name: 'Lichess' })).status, 403, 'admins only');
+  assert.equal((await admin.post('/api/admin/stores', { domain: 'amazon.in', name: 'Amazon' })).status, 409, 'built-in');
+  assert.equal((await admin.post('/api/admin/stores', { domain: 'not a site', name: 'X' })).status, 400);
+  const add = await admin.post('/api/admin/stores', { domain: 'https://www.lichess.org/patron', name: 'Lichess' });
+  assert.equal(add.status, 200);
+  assert.equal(add.data.domain, 'lichess.org');
+  assert.equal((await admin.post('/api/admin/stores', { domain: 'lichess.org', name: 'Lichess' })).status, 409);
+  assert.equal(await posting('https://lichess.org/patron'), 'lichess.org');
+  const list = (await admin.get('/api/admin/stores')).data;
+  assert.ok(list.items.some((s) => s.domain === 'chess.com') && list.builtIn.some((s) => s.domain === 'amazon.in'));
+
+  assert.equal((await admin.del(`/api/admin/stores/${add.data.id}`)).status, 200);
+  await assert.rejects(posting('https://lichess.org/patron'));
+  assert.ok((await admin.get('/api/admin/audit')).data.items.some((a) => a.targetType === 'store' && /Lichess/.test(a.targetLabel)));
+});

@@ -2,19 +2,19 @@ import { createHash, randomBytes } from 'node:crypto';
 import { tx } from '../db.js';
 import { HttpError, str, isUniqueViolation } from '../http.js';
 import { createSession, destroySession, hashPassword, sessionCookie, verifyPassword } from '../auth.js';
-import { APPROVED_STORES, publicUser } from './common.js';
+import { APPROVED_STORES, publicUser, storesWithExtras } from './common.js';
 
 const DELETE_PHRASE = 'DELETE MY ACCOUNT';
 
 const RESET_TTL_MS = 60 * 60 * 1000;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
-export function registerAuthRoutes({ route, db, rateLimit, mailer, notifySignup = async () => {}, publicBase, secureCookies, oauthProviders = [], approvedStores = APPROVED_STORES }) {
+export function registerAuthRoutes({ route, db, rateLimit, mailer, notifySignup = async () => {}, publicBase, secureCookies, oauthProviders = [], approvedStores = APPROVED_STORES, stores = () => storesWithExtras(db, approvedStores) }) {
   route('GET', '/api/meta', async ({ user }) => ({
     user: publicUser(user),
     oauth: oauthProviders,
     demo: process.env.NODE_ENV !== 'production',
-    stores: approvedStores ? Object.values(approvedStores) : [],
+    stores: Object.values((await stores()) || {}),
     categories: await db.all("SELECT id, name, slug FROM categories WHERE active = 1 ORDER BY name = 'Other', name"),
   }));
 
