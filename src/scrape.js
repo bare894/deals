@@ -51,7 +51,7 @@ function guardedLookup(hostname, options, callback) {
   });
 }
 
-function requestOnce(url, { maxBytes }) {
+function requestOnce(url, { maxBytes, headers = {} }) {
   return new Promise((resolve, reject) => {
     if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && !allowPrivate() && isPrivateIp(url.hostname.replace(/^\[|\]$/g, ''))) {
       return reject(Object.assign(new Error('Blocked address'), { code: 'EBLOCKED' }));
@@ -69,6 +69,7 @@ function requestOnce(url, { maxBytes }) {
         accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
         'accept-language': 'en-IN,en;q=0.9,hi;q=0.6',
         'accept-encoding': 'gzip, deflate, br',
+        ...headers,
       },
     });
     req.on('timeout', () => req.destroy(Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' })));
@@ -108,11 +109,11 @@ function requestOnce(url, { maxBytes }) {
   });
 }
 
-export async function safeFetch(input, { maxBytes = MAX_BYTES } = {}) {
+export async function safeFetch(input, { maxBytes = MAX_BYTES, headers } = {}) {
   let url = input instanceof URL ? input : new URL(input);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Unsupported redirect');
-    const res = await requestOnce(url, { maxBytes });
+    const res = await requestOnce(url, { maxBytes, headers });
     if (res.redirect) {
       url = res.redirect;
       continue;
@@ -206,7 +207,7 @@ const KNOWN_STORES = {
   'tatacliq.com': 'Tata CLiQ', 'croma.com': 'Croma', 'reliancedigital.in': 'Reliance Digital', 'jiomart.com': 'JioMart',
   'bigbasket.com': 'BigBasket', 'snapdeal.com': 'Snapdeal', 'firstcry.com': 'FirstCry', 'lenskart.com': 'Lenskart',
   'decathlon.in': 'Decathlon', 'vijaysales.com': 'Vijay Sales', 'purplle.com': 'Purplle', 'shoppersstop.com': 'Shoppers Stop',
-  'pepperfry.com': 'Pepperfry', 'urbanladder.com': 'Urban Ladder', 'boat-lifestyle.com': 'boAt', 'apple.com': 'Apple',
+  'thesouledstore.com': 'The Souled Store', 'pepperfry.com': 'Pepperfry', 'urbanladder.com': 'Urban Ladder', 'boat-lifestyle.com': 'boAt', 'apple.com': 'Apple',
 };
 
 export function storeFromHost(hostname) {
@@ -287,8 +288,8 @@ const CATEGORY_RULES = [
   ['Grocery', /\b(grocery|groceries|gourmet|foods?|beverages?|snacks|staples|dals?|pulses|atta|rice)\b/i],
   ['Toys & Kids', /\b(toys?|baby|kids|children|infants?)\b/i],
   ['Travel', /\b(luggage|suitcases?|travel|trolley bags?|duffel)\b/i],
-  ['Fashion', /\b(fashion|clothing|apparel|footwear|shoes|sneakers|sandals|kurtas?|kurtis?|sarees?|jeans|t-?shirts?|shirts?|dresses|watches|jewell?ery|handbags|eyewear|sunglasses|ethnic wear|innerwear)\b/i],
-  ['Home & Kitchen', /\b(home|kitchen|furniture|appliances?|bed ?sheets?|bedding|d[eé]cor|furnishings?|cookware|mixer|grinder|washing machines?|refrigerators?|air conditioners?|vacuum)\b/i],
+  ['Fashion', /\b(fashion|clothing|apparel|footwear|shoes|sneakers|sandals|kurtas?|kurtis?|sarees?|jeans|t-?shirts?|shirts?|dresses|watches|jewell?ery|handbags|eyewear|sunglasses|ethnic wear|innerwear|hoodies?|sweatshirts?|joggers?|shorts|jackets?|caps?|socks|boxers|backpacks?|polos?|pyjamas?|co-?ords?)\b/i],
+  ['Home & Kitchen', /\b(home|kitchen|furniture|appliances?|bed ?sheets?|bedding|d[eé]cor|furnishings?|cookware|mixer|grinder|washing machines?|refrigerators?|air conditioners?|vacuum|mugs?|sippers?|posters?|cushions?)\b/i],
   ['Electronics', /\b(electronics|headphones?|earphones?|earbuds|speakers?|laptops?|computers?|televisions?|tvs?|cameras?|tablets?|wearables?|monitors?|kindle|e-?readers?|chargers?|power ?banks?)\b/i],
   ['Apps & Services', /\b(apps?|software|subscriptions?|gift cards?|recharge)\b/i],
 ];

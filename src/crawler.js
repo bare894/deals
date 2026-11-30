@@ -1,0 +1,354 @@
+// Daily deal crawler. Once a day (from 03:00 IST) it asks each store source for products, keeps the
+// ones that fit, and posts them as the ShareDeals Bot account, like a person posting a link:
+//   • a deal needs a discount (price below MRP) and a category we cover (CRAWLER_CATEGORIES);
+//   • it needs at least CRAWLER_MIN_REVIEWS reviews, except from sources without reviews (Souled Store);
+//   • biggest discounts first, at most CRAWLER_MAX_POSTS new deals per source per day, and at most
+//     CRAWLER_MAX_PER_TYPE of one kind of product (five near-identical shoelaces aren't five deals);
+//   • a product already on the site isn't posted again; the bot's own deals get their price updated,
+//     and are marked expired when the discount ends (and live again if it comes back).
+// Sources: The Souled Store (its sitemap and public pricing endpoint, a slice of the catalogue a day)
+// and Flipkart (its affiliate API, when FLIPKART_AFFILIATE_ID/TOKEN are set). Admin: GET /api/admin/crawler.
+
+import { safeFetch, guessCategory, decodeEntities } from './scrape.js';
+import { resolveLink, validateDealBody, validateOfferBody } from './routes/common.js';
+
+const IST_MS = 5.5 * 3600_000;
+const BOT = { handle: 'ShareDealsBot', email: 'bot@sharedeals.in' };
+
+export function crawlerConfigFromEnv(env = process.env) {
+  const num = (v, d) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : d);
+  return {
+    categories: String(env.CRAWLER_CATEGORIES || 'Electronics,Mobiles,Fashion,Home & Kitchen,Toys & Kids')
+      .split(',').map((s) => s.trim()).filter(Boolean),
+    minReviews: num(env.CRAWLER_MIN_REVIEWS, 50),
+    maxPostsPerSource: num(env.CRAWLER_MAX_POSTS, 30),
+    maxPerType: num(env.CRAWLER_MAX_PER_TYPE, 3),
+    hourIst: num(env.CRAWLER_HOUR_IST, 3),
+    delayMs: num(env.CRAWLER_DELAY_MS, 600),
+  };
+}
+
+const istNow = (now = Date.now()) => new Date(now + IST_MS);
+export const istDate = (now) => istNow(now).toISOString().slice(0, 10);
+
+// ------------------------------------------------------------ page helpers
+
+function metaContent(html, key) {
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${key.replace(/[:.]/g, '\\$&')}["'][^>]*content=["']([^"']*)["']`, 'i');
+  const m = html.match(re);
+  return m ? decodeEntities(m[1]).trim() : '';
+}
+
+/** Every JSON-LD node on a page, @graph flattened. */
+function jsonLdNodes(html) {
+  const out = [];
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let j;
+    try {
+      j = JSON.parse(m[1]);
+    } catch {
+      continue;
+    }
+    for (const n of [j].flat()) out.push(...(Array.isArray(n?.['@graph']) ? n['@graph'] : [n]));
+  }
+  return out.filter((n) => n && typeof n === 'object');
+}
+const ldOfType = (nodes, type) => nodes.find((n) => [n['@type']].flat().includes(type));
+
+// ------------------------------------------------------------ sources
+
+/**
+ * The Souled Store: the whole catalogue (its sitemap lists ~4,200 product pages; robots.txt allows
+ * them), `perRun` products a day in rotation, priced by the endpoint its own pages use. No reviews.
+ */
+export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
+  return {
+    key: 'souledstore',
+    name: 'The Souled Store',
+    needsReviews: false,
+    defaultCategory: 'Fashion',
+    async list({ state, pause }) {
+      const sm = await fetch('https://www.thesouledstore.com/sitemap.xml', { maxBytes: 8_000_000 });
+      if (sm.status !== 200) throw new Error(`sitemap: HTTP ${sm.status}`);
+      const urls = [...new Set([...sm.body.matchAll(/<loc>\s*(https:\/\/www\.thesouledstore\.com\/product\/[^<\s]+)\s*<\/loc>/g)].map((m) => decodeEntities(m[1])))];
+      if (!urls.length) throw new Error('sitemap lists no products');
+      const start = state.position % urls.length;
+      const slice = Array.from({ length: Math.min(perRun, urls.length) }, (_, i) => urls[(start + i) % urls.length]);
+      state.position = (start + slice.length) % urls.length;
+      const items = [];
+      for (const url of slice) {
+        const slug = new URL(url).pathname.split('/').pop();
+        try {
+          const r = await fetch(`https://api.thesouledstore.com/api/v2/product/${encodeURIComponent(slug)}/pricing`, { maxBytes: 20_000, headers: { accept: 'application/json' } });
+          if (r.status === 200) {
+            const p = JSON.parse(r.body);
+            const price = Math.min(...[p.spl_price, p.price].map(Number).filter((v) => v > 0));
+            if (Number.isFinite(price)) items.push({ url, price, mrp: Number(p.mrp) || null });
+          }
+        } catch {
+          /* one product failing doesn't stop the run */
+        }
+        await pause();
+      }
+      return items;
+    },
+    async enrich(item) {
+      const r = await fetch(item.url, { maxBytes: 3_000_000 });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      const nodes = jsonLdNodes(r.body);
+      const product = ldOfType(nodes, 'Product') || {};
+      const crumbs = (ldOfType(nodes, 'BreadcrumbList')?.itemListElement || []).map((e) => String(e.name || '')).slice(1, -1);
+      item.title = metaContent(r.body, 'og:title').replace(/^Buy\s+/i, '').replace(/\s+Online$/i, '') || String(product.name || '');
+      item.imageUrl = [product.image].flat()[0] || metaContent(r.body, 'og:image');
+      // Only the product type ("Men Low Top Sneakers"): the next crumb is the fandom ("Marvel Comics"…).
+      item.labels = crumbs.slice(0, 1);
+    },
+  };
+}
+
+// Searched on Flipkart's affiliate API each day: the categories we cover, no groceries or consumables.
+export const FLIPKART_QUERIES = [
+  'headphones', 'wireless earbuds', 'bluetooth speaker', 'smartwatch', 'power bank', 'smartphone', 'laptop', 'monitor',
+  'toys', 'board games', 'remote control car', 'building blocks', 'soft toys',
+  'men t-shirts', 'women dresses', 'sneakers', 'jeans', 'kurta', 'watches', 'backpack',
+  'bedsheet', 'cookware', 'home decor', 'storage organiser', 'mixer grinder',
+];
+
+/** Flipkart: its affiliate search API for products and prices; each product page for its review count. */
+export function flipkartSource({ fetch = safeFetch, env = process.env, queries = FLIPKART_QUERIES } = {}) {
+  const id = String(env.FLIPKART_AFFILIATE_ID || '').trim();
+  const token = String(env.FLIPKART_AFFILIATE_TOKEN || '').trim();
+  const amount = (p) => (p && Number(p.amount) > 0 ? Number(p.amount) : null);
+  return {
+    key: 'flipkart',
+    name: 'Flipkart',
+    needsReviews: true,
+    missing: id && token ? null : 'Waiting for FLIPKART_AFFILIATE_ID and FLIPKART_AFFILIATE_TOKEN',
+    async list({ pause }) {
+      const items = [];
+      let failures = 0;
+      for (const q of queries) {
+        try {
+          const r = await fetch(`https://affiliate-api.flipkart.net/affiliate/1.0/search.json?query=${encodeURIComponent(q)}&resultCount=10`, {
+            headers: { 'Fk-Affiliate-Id': id, 'Fk-Affiliate-Token': token, accept: 'application/json' },
+          });
+          if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+          for (const p of JSON.parse(r.body).products || []) {
+            const b = p.productBaseInfoV1 || {};
+            const images = b.imageUrls || {};
+            if (!b.productUrl) continue;
+            items.push({
+              url: b.productUrl,
+              title: b.title,
+              imageUrl: images['800x800'] || images['400x400'] || Object.values(images)[0] || '',
+              price: amount(b.flipkartSpecialPrice) ?? amount(b.flipkartSellingPrice),
+              mrp: amount(b.maximumRetailPrice),
+              labels: String(b.categoryPath || '').split('>').map((s) => s.trim()).filter(Boolean),
+              inStock: b.inStock !== false,
+            });
+          }
+        } catch {
+          failures++;
+        }
+        await pause();
+      }
+      if (failures === queries.length) throw new Error('Flipkart affiliate API refused every search (check the ID and token)');
+      return items;
+    },
+    async enrich(item) {
+      const r = await fetch(item.url, { maxBytes: 4_000_000 });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      const rating = ldOfType(jsonLdNodes(r.body), 'Product')?.aggregateRating || {};
+      item.reviews = Number(rating.reviewCount ?? rating.ratingCount) || 0;
+    },
+  };
+}
+
+// ------------------------------------------------------------ the crawler
+
+export function createCrawler({ db, repo, blocklist, push, resolveUrl, approvedStores, sources, config = crawlerConfigFromEnv(), log = console, pause }) {
+  const wait = pause || (() => new Promise((r) => setTimeout(r, config.delayMs)));
+  let running = null;
+
+  async function botUserId() {
+    const row = await db.get('SELECT id FROM users WHERE lower(handle) = lower(?)', BOT.handle);
+    if (row) return row.id;
+    // No password: nobody can sign in as the bot.
+    return (await db.get("INSERT INTO users (email, handle, password_hash, created_at) VALUES (?, ?, '', ?) RETURNING id", BOT.email, BOT.handle, Date.now())).id;
+  }
+
+  async function runSource(src, botId) {
+    const stats = { found: 0, posted: 0, updated: 0, expired: 0, skipped: {} };
+    const skip = (why) => void (stats.skipped[why] = (stats.skipped[why] || 0) + 1);
+    const saved = await db.get('SELECT position FROM crawler_state WHERE source = ?', src.key);
+    const state = { position: saved?.position || 0 };
+    const items = await src.list({ state, pause: wait });
+    await db.run(
+      'INSERT INTO crawler_state (source, position, updated_at) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET position = EXCLUDED.position, updated_at = EXCLUDED.updated_at',
+      src.key, state.position, Date.now(),
+    );
+    stats.found = items.length;
+    const cats = new Map((await db.all('SELECT id, name FROM categories WHERE active = 1')).map((c) => [c.name, c.id]));
+    const now = Date.now();
+
+    // 1. Products already on the site: keep the bot's own deals current; leave everyone else's alone.
+    const fresh = [];
+    for (const item of items) {
+      let link;
+      try {
+        link = await resolveLink(item.url, resolveUrl, approvedStores);
+      } catch {
+        skip('not_a_store_link');
+        continue;
+      }
+      const isDeal = item.price > 0 && item.mrp > item.price && item.inStock !== false;
+      const existing = await db.get(
+        `SELECT o.id, o.deal_id, o.submitted_by, o.price_cents, o.full_price_cents, d.expired_at, d.expired_by
+           FROM offers o JOIN deals d ON d.id = o.deal_id
+          WHERE o.canonical_url_hash = ? AND o.status = 'active' AND d.status = 'active'`,
+        link.hash,
+      );
+      if (existing) {
+        if (existing.submitted_by !== botId) skip('already_posted');
+        else if (!isDeal) {
+          if (!existing.expired_at) {
+            await db.run('UPDATE deals SET expired_at = ?, expired_by = ? WHERE id = ?', now, botId, existing.deal_id);
+            stats.expired++;
+          }
+        } else {
+          const price = Math.round(item.price * 100);
+          const full = Math.round(item.mrp * 100);
+          if (price !== existing.price_cents || full !== existing.full_price_cents) {
+            await db.run('UPDATE offers SET price_cents = ?, full_price_cents = ?, updated_at = ? WHERE id = ?', price, full, now, existing.id);
+            await repo.refreshDealPricing(existing.deal_id);
+            stats.updated++;
+          }
+          // The bot expired it when the discount ended, and the discount is back.
+          if (existing.expired_at && existing.expired_by === botId) await db.run('UPDATE deals SET expired_at = NULL, expired_by = NULL WHERE id = ?', existing.deal_id);
+        }
+        continue;
+      }
+      if (!isDeal) {
+        skip(item.inStock === false ? 'out_of_stock' : 'no_discount');
+        continue;
+      }
+      fresh.push({ item, link, discount: 1 - item.price / item.mrp });
+    }
+
+    // 2. New products, biggest discount first, up to the daily limit.
+    fresh.sort((a, b) => b.discount - a.discount);
+    const category = (item) => guessCategory(item.labels || [], item.title || '');
+    // Kind of product: the store's product type, else the start of the title ("Signature Laces: …").
+    const kind = (item) => String(item.labels?.at(-1) || String(item.title || '').split(/[:|-]/)[0]).trim().toLowerCase();
+    const perKind = new Map();
+    for (const { item, link } of fresh) {
+      if (stats.posted >= config.maxPostsPerSource) {
+        skip('daily_limit');
+        continue;
+      }
+      // Rule out what we can before fetching the product page.
+      const early = item.title || item.labels?.length ? category(item) : null;
+      if (early && !config.categories.includes(early)) {
+        skip('category');
+        continue;
+      }
+      if (src.enrich) {
+        try {
+          await src.enrich(item);
+        } catch {
+          skip('page_unavailable');
+          continue;
+        } finally {
+          await wait();
+        }
+      }
+      const cat = category(item) || src.defaultCategory;
+      if (!config.categories.includes(cat) || !cats.has(cat)) {
+        skip('category');
+        continue;
+      }
+      if (src.needsReviews && !((item.reviews || 0) >= config.minReviews)) {
+        skip('few_reviews');
+        continue;
+      }
+      if ((perKind.get(kind(item)) || 0) >= config.maxPerType) {
+        skip('similar_today');
+        continue;
+      }
+      try {
+        const deal = await validateDealBody(db, { title: String(item.title || '').slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: '' });
+        const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: approvedStores[link.storeKey] || src.name });
+        await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
+        if ((await repo.findMatches(deal, { storeKey: link.storeKey })).some((m) => m.confidence === 'high')) {
+          skip('same_product_on_site');
+          continue;
+        }
+        const id = await repo.createDealWithOffer(botId, deal, link, offer);
+        stats.posted++;
+        perKind.set(kind(item), (perKind.get(kind(item)) || 0) + 1);
+        setImmediate(() => push?.notifyNewDeal(id));
+      } catch (err) {
+        skip(err.status === 409 ? 'already_posted' : 'invalid');
+      }
+    }
+    return stats;
+  }
+
+  /** One crawl. Once per IST day unless `force` (the admin "Run now"). Resolves to the run's stats. */
+  async function runOnce({ force = false, now = Date.now() } = {}) {
+    if (running) return running;
+    running = (async () => {
+      const day = istDate(now);
+      const runDate = force ? `${day} manual ${istNow(now).toISOString().slice(11, 23)}` : day;
+      // Already ran today (here or on another server) → nothing to do, unless that run was cut off by a
+      // restart (still "running" after 2 hours), in which case this one takes over.
+      const claim =
+        (await db.get('INSERT INTO crawler_runs (run_date, started_at) VALUES (?, ?) ON CONFLICT (run_date) DO NOTHING RETURNING id', runDate, now)) ||
+        (await db.get("UPDATE crawler_runs SET started_at = ? WHERE run_date = ? AND status = 'running' AND started_at < ? RETURNING id", now, runDate, now - 2 * 3600_000));
+      if (!claim) return null;
+      const stats = {};
+      let failed = false;
+      try {
+        const botId = await botUserId();
+        for (const src of sources) {
+          if (src.missing) {
+            stats[src.key] = { waiting: src.missing };
+            continue;
+          }
+          try {
+            stats[src.key] = await runSource(src, botId);
+          } catch (err) {
+            stats[src.key] = { error: err.message };
+            log.error(`[crawler] ${src.key} failed: ${err.message}`);
+          }
+        }
+      } catch (err) {
+        failed = true;
+        stats.error = err.message;
+      }
+      await db.run('UPDATE crawler_runs SET finished_at = ?, status = ?, stats = ? WHERE id = ?', Date.now(), failed ? 'failed' : 'done', JSON.stringify(stats), claim.id);
+      log.log(`[crawler] ${runDate}: ${JSON.stringify(stats)}`);
+      return stats;
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+
+  /** Check every 15 minutes; run once a day from CRAWLER_HOUR_IST. */
+  function schedule() {
+    const tick = () => {
+      if (istNow().getUTCHours() >= config.hourIst) runOnce().catch((err) => log.error(`[crawler] run failed: ${err.message}`));
+    };
+    const first = setTimeout(tick, 120_000);
+    const every = setInterval(tick, 15 * 60_000);
+    first.unref();
+    every.unref();
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }
+
+  return { runOnce, schedule, isRunning: () => Boolean(running), config, sources };
+}

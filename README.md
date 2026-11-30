@@ -26,6 +26,12 @@ Demo accounts (password `password123`): `admin` (Admin), `mod_priya` (Moderator)
 
 Env vars: `PORT` (3000), `DATABASE_URL` (Postgres; unset = local PGlite), `PG_POOL_MAX` (10), `SEED=0` (never auto-seed demo data), `PUBLIC_URL` (absolute base for share/OG links), `AMAZON_ASSOCIATE_TAG` (adds your Amazon Associates tag to every Amazon.in store link), `NODE_ENV=production` (Secure cookies, static caching). `SIGNUP_NOTIFY_EMAIL` (emails this address the moment anyone registers, with their email in the body; unset = off; uses the same ZeptoMail/SMTP settings as password resets).
 
+**Daily deal crawler** (`src/crawler.js`; runs in the live server from 03:00 IST, once a day, posting as **ShareDealsBot**):
+- Sources: **The Souled Store** (whole catalogue in rotation, ~600 products a day, no review rule) and **Flipkart** (affiliate API; needs `FLIPKART_AFFILIATE_ID` and `FLIPKART_AFFILIATE_TOKEN`, and products need ≥ 50 reviews). Amazon, Myntra and Meesho are not crawled: Amazon needs Creators API access (10 qualifying sales in 30 days); Myntra and Meesho block requests from servers.
+- Rules: a discount (price below MRP), a covered category, biggest discounts first, at most 30 new deals per source and 3 of one kind of product a day. The bot's own deals are re-priced each time they're seen and marked expired when the discount ends.
+- Settings: `CRAWLER_ENABLED=0` (off), `CRAWLER_CATEGORIES` (default `Electronics,Mobiles,Fashion,Home & Kitchen,Toys & Kids`), `CRAWLER_MIN_REVIEWS` (50), `CRAWLER_MAX_POSTS` (30), `CRAWLER_MAX_PER_TYPE` (3), `CRAWLER_HOUR_IST` (3), `CRAWLER_DELAY_MS` (600).
+- Admin: `GET /api/admin/crawler` (last runs and what each source did), `POST /api/admin/crawler/run` (run now).
+
 **Social sign-in (optional):** set `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` and/or `FACEBOOK_APP_ID` + `FACEBOOK_APP_SECRET`. Each button appears on the sign-in and register pages only when its pair is set. Register these redirect URIs with the provider: `<PUBLIC_URL>/auth/google/callback` and `<PUBLIC_URL>/auth/facebook/callback`. The first social sign-in creates an account, or links to an existing account with the same verified email. Code: `src/oauth.js`.
 
 ## What's built (PRD section → where)

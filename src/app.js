@@ -22,6 +22,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
+import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource } from './crawler.js';
 
 export { HttpError };
 
@@ -90,6 +91,10 @@ export function createApp({
   canonicalRedirect = process.env.NODE_ENV === 'production',
   // The hourly alerts job runs in the live server only (tests call runAlertJob directly).
   alertJob = process.env.NODE_ENV === 'production',
+  // The daily deal crawler, likewise (CRAWLER_ENABLED=0 turns it off). Tests pass their own sources.
+  crawlJob = process.env.NODE_ENV === 'production' && process.env.CRAWLER_ENABLED !== '0',
+  crawlerSources = [souledStoreSource(), flipkartSource()],
+  crawlerConfig = crawlerConfigFromEnv(),
 }) {
   const { route, match } = createRouter();
   const repo = createRepo(db, { amazonTag });
@@ -100,7 +105,8 @@ export function createApp({
   const push = createPush({ db, repo, env: pushEnv, ...(pushFetch ? { fetchImpl: pushFetch } : {}) });
   const indexNow = createIndexNow({ db, baseUrl: (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), enabled: indexNowEnabled });
   const blocklist = createBlocklist(db);
-  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores };
+  const crawler = createCrawler({ db, repo, blocklist, push, resolveUrl, approvedStores, sources: crawlerSources, config: crawlerConfig });
+  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, crawler };
   registerAuthRoutes(ctx);
   registerDealRoutes(ctx);
   registerOfferRoutes(ctx);
@@ -108,6 +114,7 @@ export function createApp({
   registerFeedbackRoutes(ctx);
   registerAlertRoutes(ctx);
   if (alertJob) scheduleAlertJob({ db, repo, push });
+  if (crawlJob) crawler.schedule();
   registerHealthRoutes(ctx);
 
   // ------------------------------------------------------------ responses

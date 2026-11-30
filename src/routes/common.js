@@ -6,7 +6,7 @@ import { canonicalizeUrl, hashUrl, isShortener, parseDealUrl, registrableDomain 
 export const APPROVED_STORES = {
   'amazon.in': 'Amazon', 'flipkart.com': 'Flipkart', 'meesho.com': 'Meesho', 'snapdeal.com': 'Snapdeal',
   'myntra.com': 'Myntra', 'tatacliq.com': 'Tata CLiQ', 'ajio.com': 'AJIO', 'jiomart.com': 'JioMart',
-  'croma.com': 'Croma', 'nykaa.com': 'Nykaa',
+  'croma.com': 'Croma', 'nykaa.com': 'Nykaa', 'thesouledstore.com': 'The Souled Store',
 };
 
 function notApproved(approvedStores) {

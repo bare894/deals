@@ -1,0 +1,176 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb, ensureCategories } from '../src/db.js';
+import { createRepo } from '../src/repo.js';
+import { createBlocklist } from '../src/blocklist.js';
+import { APPROVED_STORES } from '../src/routes/common.js';
+import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource } from '../src/crawler.js';
+
+let db;
+let repo;
+before(async () => {
+  db = await openDb(null);
+  await ensureCategories(db);
+  repo = createRepo(db);
+});
+
+// ------------------------------------------------------------ fake store responses (shapes copied from the live sites)
+
+const SS = 'https://www.thesouledstore.com/product/';
+const souledPage = (title, type, image) => `<html><head>
+<meta property="og:title" content="Buy ${title} Online"><meta property="og:image" content="${image}">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Short Name","image":["${image}"],"sku":"1"},
+{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home"},{"@type":"ListItem","position":2,"name":"${type}"},
+{"@type":"ListItem","position":3,"name":"Marvel Comics"},{"@type":"ListItem","position":4,"name":"${title}"}]}]}</script></head></html>`;
+
+function souledFetch(pricing) {
+  const pages = {
+    'green-sneakers': souledPage('Souled: Green Ghost Men Low Top Sneakers', 'Men Low Top Sneakers', 'https://prod-img.thesouledstore.com/a.jpg'),
+    'batman-mug': souledPage('Batman: Logo Coffee Mug', 'Coffee Mugs', 'https://prod-img.thesouledstore.com/b.jpg'),
+    'plain-tee': souledPage('Solids: Black Oversized T-Shirt', 'Oversized T-Shirts', 'https://prod-img.thesouledstore.com/c.jpg'),
+  };
+  const calls = [];
+  const fetch = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u === 'https://www.thesouledstore.com/sitemap.xml') {
+      return { status: 200, body: `<urlset><url><loc>https://www.thesouledstore.com/men</loc></url>${['green-sneakers', 'batman-mug', 'plain-tee', 'gone-product'].map((s) => `<url><loc>${SS}${s}</loc></url>`).join('')}</urlset>` };
+    }
+    const m = u.match(/api\/v2\/product\/([^/]+)\/pricing$/);
+    if (m) return pricing[m[1]] ? { status: 200, body: JSON.stringify(pricing[m[1]]) } : { status: 404, body: '{"title": "404 Not Found"}' };
+    const slug = u.startsWith(SS) && u.slice(SS.length);
+    return pages[slug] ? { status: 200, body: pages[slug] } : { status: 404, body: '' };
+  };
+  return { fetch, calls };
+}
+
+const FK = (id) => `https://www.flipkart.com/item-${id}/p/itm${id}?pid=PID${id.toUpperCase()}&affid=sharedeals`;
+function flipkartFetch() {
+  const products = [
+    { productBaseInfoV1: { title: 'Noise Airwave ENC Bluetooth Headset', productUrl: FK('a1'), imageUrls: { '400x400': 'https://rukminim2.flixcart.com/a1.jpg' }, flipkartSpecialPrice: { amount: 979 }, maximumRetailPrice: { amount: 3999 }, categoryPath: 'Audio & Video>Headphones', inStock: true } },
+    { productBaseInfoV1: { title: 'Obscure Wired Earphones', productUrl: FK('b2'), imageUrls: { '400x400': 'https://rukminim2.flixcart.com/b2.jpg' }, flipkartSellingPrice: { amount: 199 }, maximumRetailPrice: { amount: 999 }, categoryPath: 'Audio & Video>Headphones', inStock: true } },
+    { productBaseInfoV1: { title: 'Basmati Rice 5kg', productUrl: FK('c3'), imageUrls: {}, flipkartSellingPrice: { amount: 400 }, maximumRetailPrice: { amount: 900 }, categoryPath: 'Grocery>Staples', inStock: true } },
+  ];
+  const reviews = { a1: { ratingValue: 4.1, reviewCount: 967, ratingCount: 16100 }, b2: { ratingValue: 3.9, reviewCount: 12, ratingCount: 40 } };
+  const calls = [];
+  const fetch = async (url, opts = {}) => {
+    const u = String(url);
+    calls.push({ url: u, headers: opts.headers });
+    if (u.startsWith('https://affiliate-api.flipkart.net/')) {
+      return opts.headers?.['Fk-Affiliate-Token'] === 'good' ? { status: 200, body: JSON.stringify({ products }) } : { status: 401, body: '' };
+    }
+    const id = u.match(/\/itm([a-z0-9]+)\?/)?.[1];
+    return reviews[id]
+      ? { status: 200, body: `<script type="application/ld+json">[{"@type":"Product","name":"x","aggregateRating":${JSON.stringify({ '@type': 'AggregateRating', ...reviews[id] })}}]</script>` }
+      : { status: 404, body: '' };
+  };
+  return { fetch, calls };
+}
+
+function crawler(sources, config = {}) {
+  return createCrawler({
+    db, repo, blocklist: createBlocklist(db), push: null, resolveUrl: async (u) => u, approvedStores: APPROVED_STORES,
+    sources, config: { ...crawlerConfigFromEnv({}), ...config }, log: { log() {}, error() {} }, pause: async () => {},
+  });
+}
+const DAY = 864e5;
+let clock = Date.UTC(2026, 10, 30, 0, 0); // 05:30 IST
+
+const botDeals = () =>
+  db.all(`SELECT d.title, d.expired_at, c.name AS category, o.price_cents, o.full_price_cents, o.store, o.source_url
+            FROM deals d JOIN offers o ON o.deal_id = d.id JOIN users u ON u.id = d.submitted_by JOIN categories c ON c.id = d.category_id
+           WHERE u.handle = 'ShareDealsBot' ORDER BY d.id`);
+
+test('Souled Store: whole catalogue, no review rule, biggest discounts first, once a day', async () => {
+  const pricing = {
+    'green-sneakers': { price: 2699, spl_price: 2399, exclusive_price: 2299, mrp: 3999 },
+    'batman-mug': { price: 399, spl_price: 0, mrp: 599 },
+    'plain-tee': { price: 999, spl_price: 0, mrp: 999 }, // no discount: not a deal
+  };
+  const ss = souledFetch(pricing);
+  const c = crawler([souledStoreSource({ fetch: ss.fetch })]);
+  const stats = await c.runOnce({ now: clock });
+  assert.deepEqual(stats.souledstore, { found: 3, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1 } });
+  assert.deepEqual((await botDeals()).map((d) => [d.title, d.category, d.price_cents, d.full_price_cents, d.store]), [
+    ['Souled: Green Ghost Men Low Top Sneakers', 'Fashion', 239900, 399900, 'The Souled Store'], // 40% off, posted first
+    ['Batman: Logo Coffee Mug', 'Home & Kitchen', 39900, 59900, 'The Souled Store'], // 33% off
+  ]);
+  assert.ok(!ss.calls.some((u) => u.endsWith('/plain-tee')), "a product that isn't discounted isn't fetched");
+  assert.equal(await c.runOnce({ now: clock + 3600_000 }), null, 'already ran today');
+  // A run cut off by a restart (still "running" hours later) is taken over; a recent one isn't.
+  await db.run("UPDATE crawler_runs SET status = 'running', started_at = ? WHERE run_date = '2026-11-30'", clock);
+  assert.equal(await c.runOnce({ now: clock + 3600_000 }), null);
+  assert.ok(await c.runOnce({ now: clock + 3 * 3600_000 }), 'stale run retried');
+
+  // Next day: a price drop is applied, an ended discount expires the deal, and a comeback revives it.
+  pricing['green-sneakers'] = { price: 2199, spl_price: 0, mrp: 3999 };
+  pricing['batman-mug'] = { price: 599, spl_price: 0, mrp: 599 };
+  clock += DAY;
+  let s = (await c.runOnce({ now: clock })).souledstore;
+  assert.deepEqual([s.posted, s.updated, s.expired], [0, 1, 1]);
+  let [shoe, mug] = await botDeals();
+  assert.deepEqual([shoe.price_cents, shoe.expired_at, Boolean(mug.expired_at)], [219900, null, true]);
+  pricing['batman-mug'] = { price: 349, spl_price: 0, mrp: 599 };
+  clock += DAY;
+  s = (await c.runOnce({ now: clock })).souledstore;
+  [, mug] = await botDeals();
+  assert.deepEqual([s.updated, mug.expired_at, mug.price_cents], [1, null, 34900]);
+});
+
+test('the daily limit keeps the biggest discounts; the rest wait for another day', async () => {
+  await db.run("DELETE FROM offers WHERE store = 'The Souled Store'");
+  await db.run("DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)");
+  const ss = souledFetch({
+    'green-sneakers': { price: 1000, spl_price: 0, mrp: 2000 },
+    'batman-mug': { price: 100, spl_price: 0, mrp: 1000 },
+    'plain-tee': { price: 700, spl_price: 0, mrp: 1000 },
+  });
+  const stats = await crawler([souledStoreSource({ fetch: ss.fetch })], { maxPostsPerSource: 1 }).runOnce({ force: true, now: clock });
+  assert.deepEqual([stats.souledstore.posted, stats.souledstore.skipped.daily_limit], [1, 2]);
+  assert.deepEqual((await botDeals()).map((d) => d.title), ['Batman: Logo Coffee Mug']); // 90% off
+});
+
+test('Flipkart: affiliate API, at least 50 reviews, no groceries, waits for its keys', async () => {
+  const none = await crawler([flipkartSource({ env: {} })]).runOnce({ force: true, now: clock + 500 });
+  assert.match(none.flipkart.waiting, /FLIPKART_AFFILIATE_ID/);
+
+  const bad = flipkartFetch();
+  const refused = await crawler([flipkartSource({ fetch: bad.fetch, env: { FLIPKART_AFFILIATE_ID: 'sharedeals', FLIPKART_AFFILIATE_TOKEN: 'wrong' }, queries: ['headphones'] })]).runOnce({ force: true, now: clock + 1000 });
+  assert.match(refused.flipkart.error, /refused every search/);
+
+  const fk = flipkartFetch();
+  const stats = await crawler([flipkartSource({ fetch: fk.fetch, env: { FLIPKART_AFFILIATE_ID: 'sharedeals', FLIPKART_AFFILIATE_TOKEN: 'good' }, queries: ['headphones'] })]).runOnce({ force: true, now: clock + 2000 });
+  assert.deepEqual(stats.flipkart, { found: 3, posted: 1, updated: 0, expired: 0, skipped: { category: 1, few_reviews: 1 } });
+  const posted = (await botDeals()).find((d) => d.store === 'Flipkart');
+  assert.deepEqual([posted.title, posted.category, posted.price_cents, posted.full_price_cents], ['Noise Airwave ENC Bluetooth Headset', 'Electronics', 97900, 399900]);
+  assert.match(posted.source_url, /affid=sharedeals/, 'the store link keeps the affiliate ID');
+  assert.equal(fk.calls[0].headers['Fk-Affiliate-Id'], 'sharedeals');
+  assert.ok(!fk.calls.some((c) => c.url.includes('itmc3')), 'grocery is ruled out without fetching its page');
+});
+
+test("someone else's deal for the same product is left alone", async () => {
+  const fk = flipkartFetch();
+  const user = await db.get("INSERT INTO users (email, handle, password_hash, created_at) VALUES ('p@t.test', 'poster', '', 0) RETURNING id");
+  await db.run("UPDATE offers SET submitted_by = ? WHERE store = 'Flipkart'", user.id);
+  const stats = await crawler([flipkartSource({ fetch: fk.fetch, env: { FLIPKART_AFFILIATE_ID: 'x', FLIPKART_AFFILIATE_TOKEN: 'good' }, queries: ['headphones'] })]).runOnce({ force: true, now: clock + 3000 });
+  assert.equal(stats.flipkart.skipped.already_posted, 1);
+  assert.equal(stats.flipkart.updated, 0);
+});
+
+test('at most a few deals of one kind a day', async () => {
+  const pages = {};
+  const pricing = {};
+  for (const n of [1, 2, 3, 4]) {
+    pages[`laces-${n}`] = souledPage(`Signature Laces: Colour ${n} Shoe Laces`, 'Shoe Laces', `https://prod-img.thesouledstore.com/l${n}.jpg`);
+    pricing[`laces-${n}`] = { price: 179, spl_price: 0, mrp: 399 + n };
+  }
+  const fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('sitemap.xml')) return { status: 200, body: Object.keys(pages).map((s) => `<loc>${SS}${s}</loc>`).join('') };
+    const m = u.match(/product\/([^/]+)\/pricing$/);
+    if (m) return { status: 200, body: JSON.stringify(pricing[m[1]]) };
+    return { status: 200, body: pages[u.slice(SS.length)] };
+  };
+  const stats = await crawler([souledStoreSource({ fetch })], { maxPerType: 2 }).runOnce({ force: true, now: clock + 9000 });
+  assert.deepEqual([stats.souledstore.posted, stats.souledstore.skipped.similar_today], [2, 2]);
+});

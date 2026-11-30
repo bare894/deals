@@ -6,7 +6,24 @@ const MOD = { auth: true, role: 'moderator' };
 const ADMIN = { auth: true, role: 'admin' };
 const DAY = 24 * 3_600_000;
 
-export function registerAdminRoutes({ route, db, repo, blocklist }) {
+export function registerAdminRoutes({ route, db, repo, blocklist, crawler }) {
+  // The daily deal crawler (src/crawler.js): its settings, each source's state and the last runs.
+  route('GET', '/api/admin/crawler', ADMIN, async () => {
+    const runs = await db.all('SELECT run_date, started_at, finished_at, status, stats FROM crawler_runs ORDER BY started_at DESC LIMIT 14');
+    return {
+      running: crawler.isRunning(),
+      config: crawler.config,
+      sources: crawler.sources.map((s) => ({ key: s.key, name: s.name, waiting: s.missing || null })),
+      runs: runs.map((r) => ({ ...r, stats: r.stats ? JSON.parse(r.stats) : null })),
+    };
+  });
+  // Run it now (in the background); the result shows up in GET /api/admin/crawler.
+  route('POST', '/api/admin/crawler/run', ADMIN, async () => {
+    if (crawler.isRunning()) return { started: false, message: 'Already running' };
+    crawler.runOnce({ force: true }).catch((err) => console.error(`[crawler] manual run failed: ${err.message}`));
+    return { started: true };
+  });
+
   route('GET', '/api/admin/summary', MOD, async () => {
     const r = await db.get(
       `SELECT (SELECT COUNT(DISTINCT (target_type, target_id)) FROM reports WHERE status = 'open') AS open_reports,
