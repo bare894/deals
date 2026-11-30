@@ -105,7 +105,7 @@ export function createApp({
   const push = createPush({ db, repo, env: pushEnv, ...(pushFetch ? { fetchImpl: pushFetch } : {}) });
   const indexNow = createIndexNow({ db, baseUrl: (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), enabled: indexNowEnabled });
   const blocklist = createBlocklist(db);
-  const crawler = createCrawler({ db, repo, blocklist, push, resolveUrl, approvedStores, sources: crawlerSources, config: crawlerConfig });
+  const crawler = createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl, approvedStores, sources: crawlerSources, config: crawlerConfig });
   const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, crawler };
   registerAuthRoutes(ctx);
   registerDealRoutes(ctx);

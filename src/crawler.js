@@ -166,7 +166,7 @@ export function flipkartSource({ fetch = safeFetch, env = process.env, queries =
 
 // ------------------------------------------------------------ the crawler
 
-export function createCrawler({ db, repo, blocklist, push, resolveUrl, approvedStores, sources, config = crawlerConfigFromEnv(), log = console, pause }) {
+export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl, approvedStores, sources, config = crawlerConfigFromEnv(), log = console, pause }) {
   const wait = pause || (() => new Promise((r) => setTimeout(r, config.delayMs)));
   let running = null;
 
@@ -213,6 +213,7 @@ export function createCrawler({ db, repo, blocklist, push, resolveUrl, approvedS
         else if (!isDeal) {
           if (!existing.expired_at) {
             await db.run('UPDATE deals SET expired_at = ?, expired_by = ? WHERE id = ?', now, botId, existing.deal_id);
+            indexNow?.queue([existing.deal_id]);
             stats.expired++;
           }
         } else {
@@ -221,6 +222,7 @@ export function createCrawler({ db, repo, blocklist, push, resolveUrl, approvedS
           if (price !== existing.price_cents || full !== existing.full_price_cents) {
             await db.run('UPDATE offers SET price_cents = ?, full_price_cents = ?, updated_at = ? WHERE id = ?', price, full, now, existing.id);
             await repo.refreshDealPricing(existing.deal_id);
+            indexNow?.queue([existing.deal_id]);
             stats.updated++;
           }
           // The bot expired it when the discount ended, and the discount is back.
@@ -287,6 +289,7 @@ export function createCrawler({ db, repo, blocklist, push, resolveUrl, approvedS
         stats.posted++;
         perKind.set(kind(item), (perKind.get(kind(item)) || 0) + 1);
         setImmediate(() => push?.notifyNewDeal(id));
+        indexNow?.queue([id]); // Bing & co. hear about it now; Google reads it from sitemap.xml
       } catch (err) {
         skip(err.status === 409 ? 'already_posted' : 'invalid');
       }

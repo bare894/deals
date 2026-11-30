@@ -67,9 +67,10 @@ function flipkartFetch() {
   return { fetch, calls };
 }
 
+const announced = [];
 function crawler(sources, config = {}) {
   return createCrawler({
-    db, repo, blocklist: createBlocklist(db), push: null, resolveUrl: async (u) => u, approvedStores: APPROVED_STORES,
+    db, repo, blocklist: createBlocklist(db), push: null, indexNow: { queue: (ids) => announced.push(...ids) }, resolveUrl: async (u) => u, approvedStores: APPROVED_STORES,
     sources, config: { ...crawlerConfigFromEnv({}), ...config }, log: { log() {}, error() {} }, pause: async () => {},
   });
 }
@@ -96,6 +97,7 @@ test('Souled Store: whole catalogue, no review rule, biggest discounts first, on
     ['Batman: Logo Coffee Mug', 'Home & Kitchen', 39900, 59900, 'The Souled Store'], // 33% off
   ]);
   assert.ok(!ss.calls.some((u) => u.endsWith('/plain-tee')), "a product that isn't discounted isn't fetched");
+  assert.equal(announced.length, 2, 'new deals are announced to search engines');
   assert.equal(await c.runOnce({ now: clock + 3600_000 }), null, 'already ran today');
   // A run cut off by a restart (still "running" hours later) is taken over; a recent one isn't.
   await db.run("UPDATE crawler_runs SET status = 'running', started_at = ? WHERE run_date = '2026-11-30'", clock);

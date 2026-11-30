@@ -38,6 +38,17 @@ export function createIndexNow({ db, baseUrl, enabled, fetchImpl = fetch }) {
     if (!res.ok && res.status !== 202) console.warn(`[indexnow] ${res.status} for ${urlList.length} url(s)`);
   }
 
+  const schedule = () => {
+    if (pending.size && !timer) timer = setTimeout(() => flush().catch((err) => console.warn('[indexnow]', err.message)), BATCH_MS);
+  };
+
+  /** Deals changed outside the API (the daily crawler). */
+  function queue(ids) {
+    if (!enabled) return;
+    ids.forEach((id) => pending.add(id));
+    schedule();
+  }
+
   /** Called after every successful API call; queues the deals it changed. Never throws. */
   async function afterApi(method, pathname, body, result) {
     if (!enabled) return;
@@ -52,11 +63,11 @@ export function createIndexNow({ db, baseUrl, enabled, fetchImpl = fetch }) {
         const deal = await db.get('SELECT deal_id FROM offers WHERE id = ?', Number(o[2] || o[3]));
         if (deal) pending.add(deal.deal_id);
       }
-      if (pending.size && !timer) timer = setTimeout(() => flush().catch((err) => console.warn('[indexnow]', err.message)), BATCH_MS);
+      schedule();
     } catch (err) {
       console.warn('[indexnow]', err.message);
     }
   }
 
-  return { afterApi };
+  return { afterApi, queue };
 }
