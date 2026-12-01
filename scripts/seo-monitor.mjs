@@ -67,6 +67,8 @@ async function writeTable(tab, cols, rows) {
 async function appendChanges(items) {
   if (!items.length) return;
   const ts = nowIso();
+  const head = await g(`${SH()}/values/${encodeURIComponent('Changes!A1:E1')}`);
+  if (!head.values?.length) await g(`${SH()}/values/${encodeURIComponent('Changes!A1')}?valueInputOption=RAW`, 'PUT', { values: [CHANGE_COLS] });
   const values = items.map((c) => [ts, c.severity || 'warn', c.kind, c.url || '', c.detail || '']);
   await g(`${SH()}/values/${encodeURIComponent('Changes!A1')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, 'POST', { values });
 }
@@ -237,7 +239,11 @@ async function crawl() {
   // new duplicate groups
   const prevDup = new Set((state.dup_groups || '').split('\u0001').filter(Boolean));
   const curDup = new Set([...dupT].filter(([, n]) => n > 1).map(([t]) => 'T:' + t).concat([...dupM].filter(([, n]) => n > 1).map(([t]) => 'M:' + t)));
-  for (const d of curDup) if (!prevDup.has(d) && prevDup.size + (state.dup_groups ? 0 : 0) >= 0 && state.dup_groups !== undefined) changes.push({ severity: 'warn', kind: 'NEW_DUPLICATE_GROUP', detail: d.slice(0, 200) });
+  if (state.dup_groups !== undefined) {
+    const fresh = [...curDup].filter((d) => !prevDup.has(d));
+    for (const d of fresh.slice(0, 10)) changes.push({ severity: 'warn', kind: 'NEW_DUPLICATE_GROUP', detail: d.slice(0, 200) });
+    if (fresh.length > 10) changes.push({ severity: 'warn', kind: 'NEW_DUPLICATE_GROUP', detail: `and ${fresh.length - 10} more new duplicate groups` });
+  }
   // sitemap size change
   const prevCount = Number(state.sitemap_urls || 0);
   if (prevCount && Math.abs(sitemapUrls.length - prevCount) / prevCount > 0.1) changes.push({ severity: 'high', kind: 'SITEMAP_COUNT_CHANGED', detail: `${prevCount} -> ${sitemapUrls.length}` });
@@ -347,4 +353,4 @@ try { await jobs[job](); } catch (e) {
   console.error(`JOB FAILED ${job}: ${e.message}`);
   try { if (SHEET_ID && job !== 'init') await appendChanges([{ severity: 'high', kind: 'JOB_FAILED', detail: `${job}: ${String(e.message).slice(0, 300)}` }]); } catch {}
   process.exit(1);
-        }
+}
