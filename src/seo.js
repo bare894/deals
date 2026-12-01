@@ -461,7 +461,7 @@ export function createSeo({ db, repo }) {
   async function sitemap(base) {
     const iso = (ms) => new Date(Number(ms)).toISOString();
     const deals = await db.all(
-      "SELECT id, title, COALESCE(updated_at, created_at) AS t FROM deals WHERE status = 'active' AND merged_into IS NULL ORDER BY created_at DESC LIMIT 45000",
+      "SELECT id, title, COALESCE(updated_at, created_at) AS t FROM deals WHERE status = 'active' AND merged_into IS NULL AND expired_at IS NULL ORDER BY created_at DESC LIMIT 45000",
     );
     const newest = deals[0] ? iso(deals[0].t) : new Date().toISOString();
     const urls = [
