@@ -299,6 +299,12 @@ export function createApp({
       if (pathname !== '/' && (await serveStatic(req, res, pathname))) return;
 
       if (pathname === `/${INDEXNOW_KEY}.txt`) return send(res, 200, INDEXNOW_KEY, { 'content-type': 'text/plain; charset=utf-8' });
+      if (pathname === '/oauth-callback') {
+        // Shows the one-time Google consent code so it can be copied (used once, for the SEO monitor setup).
+        const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').replace(/[^A-Za-z0-9._\/-]/g, '');
+        const html = '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Authorisation code</title><body style="font-family:sans-serif;padding:24px"><p>' + (code ? 'Copy this code and send it back:' : 'No code in this link.') + '</p><pre style="white-space:pre-wrap;word-break:break-all;font-size:16px">' + code + '</pre></body>';
+        return send(res, 200, html, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+      }
       if (pathname === '/robots.txt') return send(res, 200, seo.robots(baseUrl(req)), { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' });
       if (pathname === '/sitemap.xml') return send(res, 200, await seo.sitemap(baseUrl(req)), { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' });
       if (path.extname(pathname)) return send(res, 404, 'Not found', { 'content-type': 'text/plain' });
