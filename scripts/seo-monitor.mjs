@@ -321,16 +321,21 @@ async function gsc() {
   // URL inspection: oldest first
   const prio = (p) => (p.type === 'home' || p.type === 'category' || p.type === 'store' ? 0 : p.has_details_text === 'yes' ? 1 : 2);
   const order = [...pages].sort((a, b) => prio(a) - prio(b) || ((a.gsc_inspected_at || '') < (b.gsc_inspected_at || '') ? -1 : 1)).slice(0, INSPECT_PER_RUN);
-  let inspected = 0, failures = 0;
-  for (const p of order) {
-    try {
-      const j = await g('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', 'POST', { inspectionUrl: p.url, siteUrl: GSC_SITE, languageCode: 'en-IN' });
-      const ix = j.inspectionResult?.indexStatusResult || {};
-      p.gsc_verdict = ix.verdict || ''; p.gsc_coverage = ix.coverageState || ''; p.gsc_last_crawl = ix.lastCrawlTime || ''; p.gsc_inspected_at = nowIso();
-      inspected++;
-    } catch (e) { if (++failures >= 5) { console.error('too many inspection failures, last:', e.message); break; } }
-    await sleep(300);
-  }
+  let inspected = 0, failures = 0, next = 0;
+  const deadline = Date.now() + 20 * 60e3;
+  // Each inspection takes about 6 seconds, so run 5 at a time (well under the API's per-minute quota).
+  const worker = async () => {
+    while (next < order.length && failures < 5 && Date.now() < deadline) {
+      const p = order[next++];
+      try {
+        const j = await g('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', 'POST', { inspectionUrl: p.url, siteUrl: GSC_SITE, languageCode: 'en-IN' });
+        const ix = j.inspectionResult?.indexStatusResult || {};
+        p.gsc_verdict = ix.verdict || ''; p.gsc_coverage = ix.coverageState || ''; p.gsc_last_crawl = ix.lastCrawlTime || ''; p.gsc_inspected_at = nowIso();
+        inspected++;
+      } catch (e) { if (++failures >= 5) console.error('too many inspection failures, last:', e.message); }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, worker));
   const state = await getState();
   const indexed = pages.filter((p) => p.gsc_verdict === 'PASS').length;
   const changes = [];
