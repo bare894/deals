@@ -1,0 +1,44 @@
+name: SEO monitor
+on:
+  schedule:
+    - cron: '30 0 * * *'    # 06:00 IST daily: GA4
+    - cron: '0 1 * * *'     # 06:30 IST daily: Search Console
+    - cron: '30 23 * * 0'   # 05:00 IST Monday: crawl
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'crawl, ga4 or gsc'
+        required: true
+        default: 'crawl'
+concurrency:
+  group: seo-monitor
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pick job
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then J="${{ github.event.inputs.job }}"
+          else
+            case "${{ github.event.schedule }}" in
+              "30 0 * * *") J=ga4 ;;
+              "0 1 * * *") J=gsc ;;
+              "30 23 * * 0") J=crawl ;;
+            esac
+          fi
+          echo "job=$J" >> "$GITHUB_OUTPUT"
+      - name: Run
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+        run: node scripts/seo-monitor.mjs "${{ steps.pick.outputs.job }}"
