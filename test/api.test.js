@@ -587,8 +587,8 @@ test('deal pages render escaped Open Graph tags; SPA fallback works', async () =
   const r = await c.post('/api/deals', dealBody('https://og.com/x', { title: 'Big "Sale" <b>now</b>', details: '' }));
   const page = await fetch(`${base}/deals/${r.data.deal.id}`).then((res) => res.text());
   assert.match(page, /<meta property="og:title" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt;">/);
-  assert.match(page, /og:description" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; for ₹19\.99 \(MRP ₹39\.99, 50% off\) on Shop\./);
-  assert.match(page, /<title>Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; at 50% off on Shop \| ShareDeals<\/title>/);
+  assert.match(page, /og:description" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; on Shop\. Check the current price and vote on ShareDeals\./);
+  assert.match(page, /<title>Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; \| ShareDeals<\/title>/);
   assert.match(page, /product:price:currency" content="INR"/);
   const storePage = await fetch(`${base}/store/shop`).then((res) => res.text());
   assert.match(storePage, /<title>Shop Deals &amp; Offers Today \| ShareDeals<\/title>/);
