@@ -590,6 +590,11 @@ test('deal pages render escaped Open Graph tags; SPA fallback works', async () =
   assert.match(page, /og:description" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; for ₹19\.99 \(MRP ₹39\.99, 50% off\) on Shop\./);
   assert.match(page, /<title>Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; at 50% off on Shop \| ShareDeals<\/title>/);
   assert.match(page, /product:price:currency" content="INR"/);
+  const storePage = await fetch(`${base}/store/shop`).then((res) => res.text());
+  assert.match(storePage, /<title>Shop Deals &amp; Offers Today \| ShareDeals<\/title>/);
+  assert.match(storePage, /meta name="description" content="Browse \d+ live deals? from Shop in India/);
+  const home = await fetch(`${base}/`).then((res) => res.text());
+  assert.match(home, /meta name="description" content="Find and share the best deals on Shop/);
   const spa = await fetch(`${base}/admin/users`);
   assert.equal(spa.status, 200);
   assert.match(spa.headers.get('content-security-policy'), /script-src 'self'/);
@@ -627,7 +632,8 @@ test('SEO: robots, sitemap, clean URLs, real status codes, structured data', asy
   assert.equal(old.status, 301);
   assert.equal(old.headers.get('location'), '/c/electronics');
   const cat = await (await get('/c/electronics')).text();
-  assert.match(cat, /<title>Electronics deals today/);
+  assert.match(cat, /<title>Electronics Deals in India Today \| ShareDeals<\/title>/);
+  assert.match(cat, /meta name="description" content="(Browse \d+ live deals? in Electronics across India|Find and share Electronics deals)/);
   assert.match(cat, /"@type":"BreadcrumbList"/);
   assert.equal((await get('/c/nope')).status, 404);
   assert.match(await (await get('/')).text(), /"@type":"WebSite"/);
