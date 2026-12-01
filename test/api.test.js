@@ -593,6 +593,20 @@ test('deal pages render escaped Open Graph tags; SPA fallback works', async () =
   const storePage = await fetch(`${base}/store/shop`).then((res) => res.text());
   assert.match(storePage, /<title>Shop Deals &amp; Offers Today \| ShareDeals<\/title>/);
   assert.match(storePage, /meta name="description" content="Browse \d+ live deals? from Shop in India/);
+  // Admin-written intro on category and store pages: admins only, shown above the list, in meta info.
+  assert.equal((await c.put('/api/admin/page-intro', { kind: 'store', slug: 'shop', intro: 'Nope' })).status, 403);
+  const adm = client();
+  await adm.login('admin@t.test');
+  assert.equal((await adm.put('/api/admin/page-intro', { kind: 'store', slug: 'nowhere', intro: 'x' })).status, 404);
+  assert.equal((await adm.put('/api/admin/page-intro', { kind: 'store', slug: 'shop', intro: 'x'.repeat(601) })).status, 400);
+  assert.equal((await adm.put('/api/admin/page-intro', { kind: 'store', slug: 'shop', intro: 'Shop is a <b>test</b> store.' })).status, 200);
+  assert.equal((await adm.put('/api/admin/page-intro', { kind: 'category', slug: 'electronics', intro: 'Electronics intro text.' })).status, 200);
+  const introStore = await fetch(`${base}/store/shop`).then((res) => res.text());
+  assert.match(introStore, /<p class="page-intro">Shop is a &lt;b&gt;test&lt;\/b&gt; store\.<\/p>/);
+  assert.match(await fetch(`${base}/c/electronics`).then((res) => res.text()), /<p class="page-intro">Electronics intro text\./);
+  assert.equal((await c.get('/api/page-info/store/shop')).data.intro, 'Shop is a <b>test</b> store.');
+  assert.equal((await adm.put('/api/admin/page-intro', { kind: 'store', slug: 'shop', intro: '' })).status, 200);
+  assert.equal((await c.get('/api/page-info/store/shop')).data.intro, '');
   const home = await fetch(`${base}/`).then((res) => res.text());
   assert.match(home, /<h2>Top stores<\/h2><ul><li><a href="\/store\/shop">Shop deals<\/a> \(\d+\)/);
   assert.match(page, /More Shop deals<\/a>/);
