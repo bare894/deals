@@ -135,13 +135,13 @@ export function createSeo({ db, repo }) {
    */
   async function homeDescription() {
     const top = await topStoreNames(null, 5);
-    return clipText(top.length ? `Find and share the best deals on ${nameList(top)} and more, voted on by the community. New deals every day.` : SITE_DESC, 160);
+    return clipText(top.length ? `Find and share the best deals on ${top.join(', ')} and more, voted on by the community. New deals every day.` : SITE_DESC, 160);
   }
 
   async function listDescription(hot) {
     const total = await totalDeals();
     const top = await topStoreNames(null, 4);
-    const from = top.length ? ` from ${nameList(top)} and more` : '';
+    const from = top.length ? ` from ${top.join(', ')} and more` : '';
     return clipText(hot ? `The most upvoted deals in India right now${from}, picked by the ShareDeals community.` : `Browse ${countLabel(total, 'deal')} in India${from}, voted on by the ShareDeals community.`, 160);
   }
 
@@ -190,7 +190,7 @@ export function createSeo({ db, repo }) {
         status: 200,
         title: shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`),
         description: clipText(
-          n ? `Browse ${countLabel(n, 'deal')} in ${cat.name} across India${catStores.length ? `, from ${nameList(catStores)}` : ''}. Voted on by the ShareDeals community and updated as new deals are posted.` : `Find and share ${cat.name} deals from India's online stores, voted on by the ShareDeals community.`,
+          n ? `Browse ${countLabel(n, 'deal')} in ${cat.name} across India${catStores.length ? `, from ${nameList(catStores)}` : ''}. Voted on by the community and updated daily.` : `Find and share ${cat.name} deals from India's online stores, voted on by the ShareDeals community.`,
           160,
         ),
         canonical: `${base}${path}`,
@@ -212,7 +212,7 @@ export function createSeo({ db, repo }) {
         status: 200,
         title: shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`),
         description: clipText(
-          `Browse ${countLabel(store.count, 'deal')} from ${store.name} in India${storeCats.length ? `, including ${nameList(storeCats)}` : ''}. Voted on by the ShareDeals community and updated as new deals are posted.`,
+          `Browse ${countLabel(store.count, 'deal')} from ${store.name} in India${storeCats.length ? `, including ${nameList(storeCats)}` : ''}. Voted on by the community and updated daily.`,
           160,
         ),
         canonical: `${base}${path}`,
