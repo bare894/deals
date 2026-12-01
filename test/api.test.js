@@ -594,6 +594,8 @@ test('deal pages render escaped Open Graph tags; SPA fallback works', async () =
   assert.match(storePage, /<title>Shop Deals &amp; Offers Today \| ShareDeals<\/title>/);
   assert.match(storePage, /meta name="description" content="Browse \d+ live deals? from Shop in India/);
   const home = await fetch(`${base}/`).then((res) => res.text());
+  assert.match(home, /<h2>Top stores<\/h2><ul><li><a href="\/store\/shop">Shop deals<\/a> \(\d+\)/);
+  assert.match(page, /More Shop deals<\/a>/);
   assert.match(home, /meta name="description" content="Find and share the best deals on Shop/);
   const spa = await fetch(`${base}/admin/users`);
   assert.equal(spa.status, 200);
