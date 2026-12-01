@@ -44,6 +44,9 @@ export function dealMetaTitle(d) {
 }
 
 export function dealMetaDescription(d) {
+  // An admin-written description wins over the generated one: its first ~155 characters.
+  const written = String(d.details || '').replace(/\s+/g, ' ').trim();
+  if (written) return clip(written, 155);
   const price = d.price === 0 ? 'free' : d.price != null ? `for ${rupees(d.price)}` : '';
   const details = [
     price,
