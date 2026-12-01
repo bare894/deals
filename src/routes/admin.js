@@ -8,7 +8,7 @@ const MOD = { auth: true, role: 'moderator' };
 const ADMIN = { auth: true, role: 'admin' };
 const DAY = 24 * 3_600_000;
 
-export function registerAdminRoutes({ route, db, repo, blocklist, crawler }) {
+export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }) {
   // The daily deal crawler (src/crawler.js): its settings, each source's state and the last runs.
   route('GET', '/api/admin/crawler', ADMIN, async () => {
     const runs = await db.all('SELECT run_date, started_at, finished_at, status, stats FROM crawler_runs ORDER BY started_at DESC LIMIT 14');
@@ -305,6 +305,30 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler }) {
       if (isUniqueViolation(err)) throw new HttpError(409, 'A category with that name already exists');
       throw err;
     }
+  });
+
+  // The intro paragraph at the top of a category or store page. An empty text removes it.
+  route('PUT', '/api/admin/page-intro', ADMIN, async ({ body, user }) => {
+    const kind = body.kind;
+    if (!['category', 'store'].includes(kind)) throw new HttpError(400, 'Kind must be category or store');
+    const slug = str(body.slug, 'Page', { required: true, max: 80 });
+    const info = await seo.pageInfo(kind, slug);
+    if (!info) throw new HttpError(404, kind === 'category' ? 'Category not found' : 'Store not found');
+    const intro = str(body.intro, 'Intro', { max: 600 });
+    if (!intro) {
+      await db.run('DELETE FROM page_intros WHERE kind = ? AND slug = ?', kind, slug);
+    } else {
+      await db.run(
+        `INSERT INTO page_intros (kind, slug, intro, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (kind, slug) DO UPDATE SET intro = EXCLUDED.intro, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+        kind, slug, intro, user.id, Date.now(),
+      );
+    }
+    if (kind === 'category') {
+      const cat = await db.get('SELECT id FROM categories WHERE slug = ?', slug);
+      if (cat) await repo.logAction(user.id, 'category', cat.id, 'edit intro');
+    }
+    return { intro };
   });
 
   route('PATCH', '/api/admin/categories/:id', ADMIN, async ({ params, body, user }) => {
