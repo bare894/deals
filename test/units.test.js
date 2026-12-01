@@ -7,7 +7,7 @@ import { hotScore, rankHot, rankForYou, categoryAffinity, interestProfile } from
 import { clientIp } from '../src/http.js';
 import { buyUrl, amazonTagFromEnv } from '../src/affiliate.js';
 import { findBlocked } from '../src/blocklist.js';
-import { dealMetaDescription } from '../public/meta.js';
+import { dealMetaDescription, dealMetaTitle } from '../public/meta.js';
 
 test('canonicalization strips tracking noise but keeps product identity', () => {
   const base = 'https://bestbuy.com/site/sony-wh1000xm5/6505727.p?skuId=6505727';
@@ -277,10 +277,20 @@ test('blocked words match whole words and plurals; allowed phrases are exempt', 
   assert.equal(findBlocked(['Massage gun and a toy gun'], list), 'gun', 'an allowed phrase only exempts itself');
 });
 
-test('meta description uses the admin-written details, clipped to about 155 characters', () => {
+test('meta description uses the admin-written details, clipped to about 150 characters', () => {
   const d = { title: 'Widget', price: 99, store: 'Shop', details: 'A  long   description. '.repeat(20) };
   const out = dealMetaDescription(d);
-  assert.ok(out.length <= 155 && out.startsWith('A long description. A long'));
+  assert.ok(out.length <= 150 && out.startsWith('A long description. A long'));
   assert.ok(!out.includes('₹'));
-  assert.match(dealMetaDescription({ ...d, details: '' }), /Widget/);
+  assert.match(dealMetaDescription({ ...d, details: '' }), /^Widget on Shop\. Check the current price/);
+});
+
+test('generated meta description and title stay within their limits and stay distinct', () => {
+  const long = 'Samsung Galaxy Book4 Pro 16 inch Intel Core Ultra 7 AMOLED Touchscreen Laptop with 32GB RAM and 1TB SSD';
+  const out = dealMetaDescription({ title: long, store: 'Reliance Digital' });
+  assert.ok(out.length <= 155 && out.includes('\u2026') && out.endsWith('vote on ShareDeals.'));
+  const t = dealMetaTitle({ id: 7, title: long });
+  assert.ok(t.length <= 65 && t.endsWith(' | ShareDeals'));
+  const t2 = dealMetaTitle({ id: 7, title: long }, { disambiguate: true });
+  assert.ok(t2.length <= 65 && t2.includes('(#7)') && t2 !== t);
 });
