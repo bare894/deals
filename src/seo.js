@@ -7,7 +7,9 @@ import { dealMetaDescription, dealMetaTitle, sizedImage } from '../public/meta.j
 
 const SITE = 'ShareDeals';
 const SITE_TITLE = 'ShareDeals.in | The Best Online Deals and Bargains in India';
-const SITE_DESC = 'Find and share the best deals on India\'s top online stores: Amazon, Flipkart, Myntra, AJIO, Nykaa, Meesho and more, voted on by the community.';
+const SITE_DESC = "Find and share the best deals on India's top online stores, voted on by the community.";
+const clipText = (t, max) => (t.length <= max ? t : t.slice(0, max - 1).replace(/\s+\S*$/, '') + '.');
+const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || '');
 const LIST_LIMIT = 60;
 
 // Pages that are only useful to a signed-in person, never in search results.
@@ -97,6 +99,29 @@ export function createSeo({ db, repo }) {
     return [...bySlug.values()];
   }
 
+  const countLabel = (n, what) => `${n} live ${what}${n === 1 ? '' : 's'}`;
+  async function totalDeals() {
+    return Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active'"))?.n || 0);
+  }
+  async function topStoreNames(categoryId, limit) {
+    const rows = await db.all(
+      `SELECT o.store, COUNT(DISTINCT o.deal_id) AS n FROM offers o JOIN deals d ON d.id = o.deal_id
+        WHERE o.status = 'active' AND d.status = 'active' ${categoryId ? 'AND d.category_id = ?' : ''} GROUP BY o.store ORDER BY n DESC LIMIT ?`,
+      ...(categoryId ? [categoryId, limit] : [limit]),
+    );
+    return rows.map((r) => r.store);
+  }
+  async function topCategoryNames(storeName, limit) {
+    const rows = await db.all(
+      `SELECT c.name, COUNT(DISTINCT d.id) AS n FROM offers o JOIN deals d ON d.id = o.deal_id JOIN categories c ON c.id = d.category_id
+        WHERE o.status = 'active' AND d.status = 'active' AND o.store = ? AND c.name <> 'Other' GROUP BY c.name ORDER BY n DESC LIMIT ?`,
+      storeName,
+      limit,
+    );
+    return rows.map((r) => r.name);
+  }
+  const shortTitle = (head, tail) => (`${head} | ${SITE}`.length <= 60 ? `${head} | ${SITE}` : `${tail} | ${SITE}`);
+
   const storeBySlug = async (slug) => (await stores()).find((s) => s.slug === slug) || null;
 
   function linksNav(cats, storeList) {
@@ -108,6 +133,18 @@ export function createSeo({ db, repo }) {
    * What to serve for a non-API, non-static GET. Returns { status, redirect } or
    * { status, title, description, canonical, noindex, ogType, image, extraMeta, jsonld, body }.
    */
+  async function homeDescription() {
+    const top = await topStoreNames(null, 5);
+    return clipText(top.length ? `Find and share the best deals on ${nameList(top)} and more, voted on by the community. New deals every day.` : SITE_DESC, 160);
+  }
+
+  async function listDescription(hot) {
+    const total = await totalDeals();
+    const top = await topStoreNames(null, 4);
+    const from = top.length ? ` from ${nameList(top)} and more` : '';
+    return clipText(hot ? `The most upvoted deals in India right now${from}, picked by the ShareDeals community.` : `Browse ${countLabel(total, 'deal')} in India${from}, voted on by the ShareDeals community.`, 160);
+  }
+
   async function page(base, pathname, query) {
     // Old query-string category links → clean category URLs.
     if (pathname === '/deals' && query.get('category') && !query.get('q')) {
@@ -147,10 +184,15 @@ export function createSeo({ db, repo }) {
       const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', categorySlug: cat.slug, limit: LIST_LIMIT });
       const path = `/c/${cat.slug}`;
       const h1 = `${cat.name} deals today`;
+      const n = Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active' AND category_id = ?", cat.id))?.n || 0);
+      const catStores = await topStoreNames(cat.id, 3);
       return {
         status: 200,
-        title: `${h1}: best ${cat.name} offers & discounts in India | ${SITE}`,
-        description: `Today's best ${cat.name} deals, offers and price drops from Amazon, Flipkart, Myntra and more, posted and voted on by the ShareDeals community.`,
+        title: shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`),
+        description: clipText(
+          n ? `Browse ${countLabel(n, 'deal')} in ${cat.name} across India${catStores.length ? `, from ${nameList(catStores)}` : ''}. Voted on by the ShareDeals community and updated as new deals are posted.` : `Find and share ${cat.name} deals from India's online stores, voted on by the ShareDeals community.`,
+          160,
+        ),
         canonical: `${base}${path}`,
         noindex: Boolean(query.get('q')) || hot, // sorted views are thin duplicates of the main list
         jsonld: [breadcrumbs(base, [['Home', '/'], [cat.name, path]]), itemList(base, items)],
@@ -165,10 +207,14 @@ export function createSeo({ db, repo }) {
       const { items } = await repo.listDeals({ storeName: store.name, limit: LIST_LIMIT });
       const path = `/store/${store.slug}`;
       const h1 = `${store.name} deals today`;
+      const storeCats = await topCategoryNames(store.name, 3);
       return {
         status: 200,
-        title: `${h1}: ${store.name} offers, discounts & sale prices | ${SITE}`,
-        description: `The latest ${store.name} deals, offers and price drops in India, posted and voted on by the ShareDeals community. Updated as new deals come in.`,
+        title: shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`),
+        description: clipText(
+          `Browse ${countLabel(store.count, 'deal')} from ${store.name} in India${storeCats.length ? `, including ${nameList(storeCats)}` : ''}. Voted on by the ShareDeals community and updated as new deals are posted.`,
+          160,
+        ),
         canonical: `${base}${path}`,
         jsonld: [breadcrumbs(base, [['Home', '/'], [`${store.name} deals`, path]]), itemList(base, items)],
         body: `<h1>${esc(h1)}</h1><p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>${dealListHtml(items)}${linksNav(cats, storeList)}`,
@@ -183,7 +229,7 @@ export function createSeo({ db, repo }) {
       return {
         status: 200,
         title: `${h1} | ${SITE}`,
-        description: hot ? 'The most upvoted deals in India right now, from Amazon, Flipkart, Myntra, AJIO, Nykaa and more.' : SITE_DESC,
+        description: await listDescription(hot),
         canonical: `${base}/deals`,
         noindex: Boolean(q) || hot, // the sorted view is a thin duplicate of /deals
         jsonld: [itemList(base, items)],
@@ -196,7 +242,7 @@ export function createSeo({ db, repo }) {
       return {
         status: 200,
         title: SITE_TITLE,
-        description: SITE_DESC,
+        description: await homeDescription(),
         canonical: `${base}/`,
         image: `${base}/img/og-image.png`,
         jsonld: [
