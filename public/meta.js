@@ -1,9 +1,9 @@
 // Search-result title and description for a deal page. Shared by the server (src/seo.js, full
 // page loads) and the app (app.js, in-app navigation) so both always say the same thing.
 //
-// Title:       "<Product> at <N>% off on <Store> | ShareDeals", 30–65 characters, with the
-//              product name cut to as few words as fit.
-// Description: the full product title, price and discount details and the store, 120–320 characters.
+// Title:       "<Product, cut at a word to 52 characters> | ShareDeals".
+// Description: the admin-written details (first ~150 characters) or "<Product> on <Store>. Check the
+//              current price and vote on ShareDeals.", 155 characters at most.
 
 const TITLE_MIN = 30;
 const TITLE_MAX = 65;
@@ -27,40 +27,31 @@ function offer(d) {
   return '';
 }
 
-export function dealMetaTitle(d) {
-  const suffix = `${offer(d) ? ` ${offer(d)}` : ''}${d.store ? ` on ${d.store}` : ''} | ShareDeals`;
-  const budget = Math.max(TITLE_MAX - suffix.length, 12);
-  // The product name proper usually ends at the first separator: "Amazon Echo Dot (5th Gen…)",
-  // "Philips Trimmer | 60 min run time", "Sony WH-1000XM6, Black". A one-word lead-in such as
-  // "Free:" or "Combo |" is skipped.
-  const parts = String(d.title).split(/\s[|–-]\s|[|(,[:]/).map((p) => p.trim()).filter(Boolean);
-  const start = parts.length > 1 && words(parts[0]).length < 2 ? 1 : 0;
-  const all = words(parts.slice(start).join(' ').replace(/[)\]]+/g, ' '));
-  const core = words(parts[start] || '');
-  let n = Math.min(core.length || all.length, 6);
-  while (n > 1 && all.slice(0, n).join(' ').length > budget) n--;
-  while (n < all.length && (all.slice(0, n).join(' ') + suffix).length < TITLE_MIN && all.slice(0, n + 1).join(' ').length <= budget) n++;
-  return clip(all.slice(0, n).join(' '), budget) + suffix;
+export function dealMetaTitle(d, { disambiguate = false } = {}) {
+  // Full product name cut at a word boundary to 52 characters, then " | ShareDeals". When another
+  // deal would get the same title, " (#<id>)" is added and the name is cut shorter to make room.
+  const tag = disambiguate && d.id ? ` (#${d.id})` : '';
+  const name = clip(words(String(d.title)).join(' '), 52 - tag.length);
+  return `${name}${tag} | ShareDeals`;
 }
 
 export function dealMetaDescription(d) {
-  // An admin-written description wins over the generated one: its first ~155 characters.
+  // An admin-written description wins: its first ~150 characters, cut at a sentence end when one
+  // falls late enough, otherwise at a word boundary.
   const written = String(d.details || '').replace(/\s+/g, ' ').trim();
-  if (written) return clip(written, 155);
-  const price = d.price === 0 ? 'free' : d.price != null ? `for ${rupees(d.price)}` : '';
-  const details = [
-    price,
-    d.fullPrice > d.price ? `(MRP ${rupees(d.fullPrice)}${d.discountPct ? `, ${d.discountPct}% off` : ''})` : d.discountPct ? `(${d.discountPct}% off)` : '',
-    d.store ? `on ${d.store}` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const tail = `${details ? ` ${details}` : ''}.${d.offerCount > 1 ? ` Compare prices from ${d.offerCount} stores.` : ''}`;
-  const extra = ' Posted and vetted by the ShareDeals community. Check the price, vote and grab the deal before it ends.';
-  const title = clip(String(d.title).trim(), DESC_MAX - tail.length - 1);
-  let desc = `${title}${tail}`;
-  if (desc.length < DESC_MIN) desc += extra;
-  return clip(desc, DESC_MAX);
+  if (written) {
+    if (written.length <= 150) return written;
+    const head = written.slice(0, 150);
+    const stop = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+    return stop >= 80 ? head.slice(0, stop + 1) : clip(written, 150);
+  }
+  // Generated: product name (70 characters at most, with an ellipsis if cut) + store + a call to
+  // action. Never longer than 155 characters.
+  const tail = `${d.store ? ` on ${d.store}` : ''}. Check the current price and vote on ShareDeals.`;
+  const name = String(d.title).replace(/\s+/g, ' ').trim();
+  const room = Math.min(70, 155 - tail.length);
+  const shown = name.length <= room ? name : `${clip(name, room - 1)}\u2026`;
+  return `${shown}${tail}`.slice(0, 155);
 }
 
 /**
