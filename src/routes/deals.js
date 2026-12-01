@@ -104,6 +104,14 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
 
   route('GET', '/api/stores', async () => ({ stores: await seo.stores() }));
 
+  // The admin-written intro and the meta description of a category or store page.
+  route('GET', '/api/page-info/:kind/:slug', async ({ params }) => {
+    if (!['category', 'store'].includes(params.kind)) throw new HttpError(404, 'Not found');
+    const info = await seo.pageInfo(params.kind, params.slug);
+    if (!info) throw new HttpError(404, 'Not found');
+    return info;
+  });
+
   // ------------------------------------------------------------ deal detail (§8)
 
   route('GET', '/api/deals/:id', async ({ params, user }) => {
