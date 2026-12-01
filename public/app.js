@@ -1002,6 +1002,7 @@ async function listingsPage({ query, alive, categorySlug = '', storeSlug = '' })
           <a href="${link({ sort: 'hot' })}" class="${sort === 'hot' ? 'active' : ''} tab-icon">${ICONS.flame}Popular</a>
         </nav>
       </div>
+      <div id="page-intro"></div>
       <nav class="chips" aria-label="Categories">
         <a class="chip ${category || store ? '' : 'active'}" href="${link({ category: '' })}">All</a>
         ${state.categories.map((c) => html`<a class="chip ${c.slug === category ? 'active' : ''}" href="${link({ category: c.slug })}">${c.name}</a>`)}
@@ -1011,8 +1012,39 @@ async function listingsPage({ query, alive, categorySlug = '', storeSlug = '' })
       <div class="load-more" id="load-more" hidden><button class="btn">Load more</button></div>
     `,
   );
-  if (store) setMeta({ description: `The latest ${store.name} deals, offers and price drops in India, posted and voted on by the ShareDeals community.` });
-  else if (cat) setMeta({ description: `Today's best ${cat.name} deals, offers and price drops from Amazon, Flipkart, Myntra and more, posted and voted on by the ShareDeals community.` });
+  // The admin-written intro paragraph and the meta description come from the server (same text crawlers get).
+  const introKind = store ? 'store' : cat ? 'category' : null;
+  const introSlug = store ? storeSlug : category;
+  if (introKind) {
+    const introBox = $('#page-intro');
+    const showIntro = (text) => {
+      introBox.innerHTML = String(html`${text ? html`<p class="page-intro">${text}</p>` : ''}${isAdmin() && !q ? html`<button class="linkish small" id="intro-edit">${text ? 'Edit intro' : 'Add intro'}</button>` : ''}`);
+      $('#intro-edit')?.addEventListener('click', () => editIntro(text));
+    };
+    const editIntro = (text) => {
+      introBox.innerHTML = String(html`<form class="intro-form"><textarea id="intro-text" rows="4" maxlength="600" aria-label="Intro text" style="width:100%">${text}</textarea>
+        <p class="small muted">Up to 600 characters, shown at the top of this page. Leave out prices.</p>
+        <button class="btn btn-primary" type="submit">Save</button> <button class="btn" type="button" id="intro-cancel">Cancel</button></form>`);
+      $('#intro-cancel').addEventListener('click', () => showIntro(text));
+      $('.intro-form', introBox).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api('/api/admin/page-intro', { method: 'PUT', body: { kind: introKind, slug: introSlug, intro: $('#intro-text').value } });
+          toast('Intro saved');
+          showIntro(r.intro);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    };
+    api(`/api/page-info/${introKind}/${introSlug}`)
+      .then((info) => {
+        if (!alive()) return;
+        setMeta({ description: info.description });
+        showIntro(info.intro);
+      })
+      .catch(() => {});
+  }
   $('#alert-from-search')?.addEventListener('click', () => createAlert(q));
   const feed = $('#feed');
   const moreBox = $('#load-more');
