@@ -428,9 +428,21 @@ ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_target_type_che
 UPDATE users SET handle = 'Sharedeals Admin' WHERE lower(handle) = 'sharedealsbot' AND email = 'bot@sharedeals.in'
   AND NOT EXISTS (SELECT 1 FROM users u2 WHERE lower(u2.handle) = 'sharedeals admin');
 `,
+  // 15: a short intro paragraph per category or store page, written by admins (shown at the top of
+  //     /c/<slug> and /store/<slug>, for readers and search engines).
+  `
+CREATE TABLE page_intros (
+  kind       TEXT NOT NULL CHECK (kind IN ('category','store')),
+  slug       TEXT NOT NULL,
+  intro      TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (kind, slug)
+);
+`,
 ];
 
-const TABLES = ['extra_stores', 'crawler_state', 'crawler_runs', 'blocked_terms', 'user_blocks', 'alert_hits', 'alerts', 'push_log', 'push_tokens', 'page_views', 'password_resets', 'feedback', 'app_login_codes', 'moderation_actions', 'reports', 'views', 'bookmarks', 'comments', 'votes', 'offers', 'deals', 'categories', 'sessions', 'oauth_identities', 'users', 'schema_migrations'];
+const TABLES = ['page_intros', 'extra_stores', 'crawler_state', 'crawler_runs', 'blocked_terms', 'user_blocks', 'alert_hits', 'alerts', 'push_log', 'push_tokens', 'page_views', 'password_resets', 'feedback', 'app_login_codes', 'moderation_actions', 'reports', 'views', 'bookmarks', 'comments', 'votes', 'offers', 'deals', 'categories', 'sessions', 'oauth_identities', 'users', 'schema_migrations'];
 const INT8 = 20;
 
 /** `?` → `$n`, skipping quoted strings/identifiers. Cached: the SQL texts are a fixed set. */
