@@ -133,6 +133,9 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
         for (const p of data.items || []) {
           const title = String(p.name || '').trim().replace(/\s*\|\s*\S{0,3}$/, '');
           if (!p.sku || !p.url_key || seen.has(title.toLowerCase())) continue;
+          // Unfinished listings: the store's grey "no image" placeholder, and stub titles ending in an
+          // internal product code ("Truke Aura Pro TWS (P257701)"). Often duplicates of a real listing.
+          if (/\/placeholder\//i.test(String(p.small_image?.url || '')) || /\(P\d{4,}\)\s*$/.test(title)) continue;
           seen.add(title.toLowerCase());
           items.push({
             url: `https://www.vijaysales.com/p/${encodeURIComponent(p.sku)}/${encodeURIComponent(p.url_key)}`,
