@@ -7,6 +7,7 @@ import { hotScore, rankHot, rankForYou, categoryAffinity, interestProfile } from
 import { clientIp } from '../src/http.js';
 import { buyUrl, amazonTagFromEnv } from '../src/affiliate.js';
 import { findBlocked } from '../src/blocklist.js';
+import { dealMetaDescription } from '../public/meta.js';
 
 test('canonicalization strips tracking noise but keeps product identity', () => {
   const base = 'https://bestbuy.com/site/sony-wh1000xm5/6505727.p?skuId=6505727';
@@ -274,4 +275,12 @@ test('blocked words match whole words and plurals; allowed phrases are exempt', 
   assert.equal(findBlocked(['Bath Bombs gift set'], list), null);
   assert.equal(findBlocked(['Gundam model kit', 'Begun cotton kurta', 'Bomber jacket'], list), null);
   assert.equal(findBlocked(['Massage gun and a toy gun'], list), 'gun', 'an allowed phrase only exempts itself');
+});
+
+test('meta description uses the admin-written details, clipped to about 155 characters', () => {
+  const d = { title: 'Widget', price: 99, store: 'Shop', details: 'A  long   description. '.repeat(20) };
+  const out = dealMetaDescription(d);
+  assert.ok(out.length <= 155 && out.startsWith('A long description. A long'));
+  assert.ok(!out.includes('₹'));
+  assert.match(dealMetaDescription({ ...d, details: '' }), /Widget/);
 });
