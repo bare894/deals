@@ -110,6 +110,33 @@ export function createSeo({ db, repo }) {
       <h2>Top stores</h2><ul>${storeList.slice(0, 8).map((st) => item(`/store/${st.slug}`, st.name, st.count)).join('')}</ul></section>`;
   }
 
+  async function introFor(kind, slug) {
+    return (await db.get('SELECT intro FROM page_intros WHERE kind = ? AND slug = ?', kind, slug))?.intro || '';
+  }
+  const introHtml = (text) => (text ? `<p class="page-intro">${esc(text)}</p>` : '');
+
+  async function categoryDescription(cat) {
+    const n = Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active' AND category_id = ?", cat.id))?.n || 0);
+    const catStores = await topStoreNames(cat.id, 3);
+    return clipText(
+      n ? `Browse ${countLabel(n, 'deal')} in ${cat.name} across India${catStores.length ? `, from ${nameList(catStores)}` : ''}. Voted on by the community and updated daily.` : `Find and share ${cat.name} deals from India's online stores, voted on by the ShareDeals community.`,
+      160,
+    );
+  }
+  async function storeDescription(store) {
+    const storeCats = await topCategoryNames(store.name, 3);
+    return clipText(
+      `Browse ${countLabel(store.count, 'deal')} from ${store.name} in India${storeCats.length ? `, including ${nameList(storeCats)}` : ''}. Voted on by the community and updated daily.`,
+      160,
+    );
+  }
+  /** For the app: the admin-written intro and the meta description of a category or store page. */
+  async function pageInfo(kind, slug) {
+    const item = kind === 'category' ? (await categories()).find((c) => c.slug === slug) : (await stores()).find((st) => st.slug === slug);
+    if (!item) return null;
+    return { intro: await introFor(kind, slug), description: kind === 'category' ? await categoryDescription(item) : await storeDescription(item) };
+  }
+
   const countLabel = (n, what) => `${n} live ${what}${n === 1 ? '' : 's'}`;
   async function totalDeals() {
     return Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active'"))?.n || 0);
@@ -195,19 +222,15 @@ export function createSeo({ db, repo }) {
       const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', categorySlug: cat.slug, limit: LIST_LIMIT });
       const path = `/c/${cat.slug}`;
       const h1 = `${cat.name} deals today`;
-      const n = Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active' AND category_id = ?", cat.id))?.n || 0);
-      const catStores = await topStoreNames(cat.id, 3);
+      const intro = await introFor('category', cat.slug);
       return {
         status: 200,
         title: shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`),
-        description: clipText(
-          n ? `Browse ${countLabel(n, 'deal')} in ${cat.name} across India${catStores.length ? `, from ${nameList(catStores)}` : ''}. Voted on by the community and updated daily.` : `Find and share ${cat.name} deals from India's online stores, voted on by the ShareDeals community.`,
-          160,
-        ),
+        description: await categoryDescription(cat),
         canonical: `${base}${path}`,
         noindex: Boolean(query.get('q')) || hot, // sorted views are thin duplicates of the main list
         jsonld: [breadcrumbs(base, [['Home', '/'], [cat.name, path]]), itemList(base, items)],
-        body: `<h1>${esc(h1)}</h1><p>Latest ${esc(cat.name)} deals and discounts in India, vetted by the community.</p>${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Latest ${esc(cat.name)} deals and discounts in India, vetted by the community.</p>`}${dealListHtml(items)}${linksNav(cats, storeList)}`,
       };
     }
 
@@ -218,17 +241,14 @@ export function createSeo({ db, repo }) {
       const { items } = await repo.listDeals({ storeName: store.name, limit: LIST_LIMIT });
       const path = `/store/${store.slug}`;
       const h1 = `${store.name} deals today`;
-      const storeCats = await topCategoryNames(store.name, 3);
+      const intro = await introFor('store', store.slug);
       return {
         status: 200,
         title: shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`),
-        description: clipText(
-          `Browse ${countLabel(store.count, 'deal')} from ${store.name} in India${storeCats.length ? `, including ${nameList(storeCats)}` : ''}. Voted on by the community and updated daily.`,
-          160,
-        ),
+        description: await storeDescription(store),
         canonical: `${base}${path}`,
         jsonld: [breadcrumbs(base, [['Home', '/'], [`${store.name} deals`, path]]), itemList(base, items)],
-        body: `<h1>${esc(h1)}</h1><p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>`}${dealListHtml(items)}${linksNav(cats, storeList)}`,
       };
     }
 
@@ -405,5 +425,5 @@ export function createSeo({ db, repo }) {
       .join('\n')}\n</urlset>\n`;
   }
 
-  return { page, render, robots, sitemap, stores, storeBySlug };
+  return { page, render, robots, sitemap, stores, storeBySlug, pageInfo };
 }
