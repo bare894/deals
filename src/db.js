@@ -423,6 +423,11 @@ ALTER TABLE moderation_actions DROP CONSTRAINT moderation_actions_target_type_ch
 ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_target_type_check
   CHECK (target_type IN ('deal','comment','offer','user','category','blocked_term','store'));
 `,
+  // 14: the deals-collecting bot account is now called "Sharedeals Admin".
+  `
+UPDATE users SET handle = 'Sharedeals Admin' WHERE lower(handle) = 'sharedealsbot' AND email = 'bot@sharedeals.in'
+  AND NOT EXISTS (SELECT 1 FROM users u2 WHERE lower(u2.handle) = 'sharedeals admin');
+`,
 ];
 
 const TABLES = ['extra_stores', 'crawler_state', 'crawler_runs', 'blocked_terms', 'user_blocks', 'alert_hits', 'alerts', 'push_log', 'push_tokens', 'page_views', 'password_resets', 'feedback', 'app_login_codes', 'moderation_actions', 'reports', 'views', 'bookmarks', 'comments', 'votes', 'offers', 'deals', 'categories', 'sessions', 'oauth_identities', 'users', 'schema_migrations'];
