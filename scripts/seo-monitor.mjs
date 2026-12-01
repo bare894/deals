@@ -112,7 +112,7 @@ function metaContent(html, name) {
   return '';
 }
 const pageType = (u) => { const p = new URL(u).pathname; if (p === '/') return 'home'; if (p.startsWith('/deals/') && /^\/deals\/\d+/.test(p)) return 'deal'; if (p.startsWith('/c/')) return 'category'; if (p.startsWith('/store/')) return 'store'; return 'other'; };
-const norm = (href, base) => { try { const u = new URL(href, base); if (u.origin !== SITE) return null; u.hash = ''; u.search = ''; let s = u.toString(); if (s.endsWith('/') && u.pathname !== '/') s = s.slice(0, -1); return s; } catch { return null; } };
+const norm = (href, base) => { try { const u = new URL(href, base); if (u.origin !== SITE) return null; u.hash = ''; const pg = u.searchParams.get('page'); u.search = ''; if (pg && /^[2-9]\d*$/.test(pg)) u.search = `?page=${pg}`; let s = u.toString(); if (s.endsWith('/') && u.pathname !== '/') s = s.slice(0, -1); return s; } catch { return null; } };
 
 function parseRobots(txt) {
   const rules = []; let applies = false;
@@ -359,4 +359,4 @@ try { await jobs[job](); } catch (e) {
   console.error(`JOB FAILED ${job}: ${e.message}`);
   try { if (SHEET_ID && job !== 'init') await appendChanges([{ severity: 'high', kind: 'JOB_FAILED', detail: `${job}: ${String(e.message).slice(0, 300)}` }]); } catch {}
   process.exit(1);
-}
+    }
