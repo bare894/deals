@@ -13,6 +13,12 @@ const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')
 const LIST_LIMIT = 60;
 
 // Pages that are only useful to a signed-in person, never in search results.
+const STATIC_PAGES = {
+  '/privacy': { title: 'Privacy Policy | ShareDeals', description: 'How ShareDeals collects, uses and protects your information, and the choices you have.' },
+  '/terms': { title: 'Terms of Use | ShareDeals', description: 'The rules for using ShareDeals: posting deals, voting, comments and affiliate links.' },
+  '/feedback': { title: 'Send Feedback | ShareDeals', description: 'Tell the ShareDeals team what works, what is broken and which deals or stores you want to see.' },
+  '/delete-account': { title: 'Delete Your Account | ShareDeals', description: 'How to delete your ShareDeals account and the data that goes with it.' },
+};
 const PRIVATE = /^\/(admin|account|submit|saved|alerts|login|register|forgot-password|reset-password)(\/|$)|^\/deals\/\d+\/edit$/;
 // Every path the SPA knows; anything else is a real 404.
 const KNOWN = /^\/(deals|submit|saved|alerts|login|register|forgot-password|reset-password|account|account\/delete|privacy|terms|delete-account|feedback|admin(\/\w+)?|deals\/\d+(\/[a-z0-9-]+)?|c\/[a-z0-9-]+|store\/[a-z0-9-]+)?$/;
@@ -64,6 +70,29 @@ function dealListHtml(deals) {
       (d) => `<li><a href="${esc(dealPath(d))}">${esc(d.title)}</a>: ${esc(priceText(d))}${d.fullPrice > d.price ? ` <s>${esc(inr(d.fullPrice))}</s>` : ''}${d.discountPct ? ` (${d.discountPct}% off)` : ''} on ${esc(d.store || '')}</li>`,
     )
     .join('')}</ul>`;
+}
+
+const pageParam = (query) => { const n = parseInt(query.get('page') || '1', 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, 1000) : 1; };
+const pageTitle = (t, pg) => (pg > 1 ? `${t.replace(/ \| ShareDeals(\.in)?$/, '')} - Page ${pg} | ShareDeals` : t);
+const pageUrl = (path, n) => (n > 1 ? `${path}?page=${n}` : path);
+
+/** Real <a href> page links so crawlers can reach every deal: all pages when few, else a window plus the ends. */
+function pagerHtml(path, page, pages) {
+  if (pages <= 1) return '';
+  const show = new Set([1, 2, 3, pages - 1, pages]);
+  if (pages <= 20) for (let i = 1; i <= pages; i++) show.add(i);
+  for (let i = page - 3; i <= page + 3; i++) if (i >= 1 && i <= pages) show.add(i);
+  const nums = [...show].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const items = [];
+  if (page > 1) items.push(`<a href="${esc(pageUrl(path, page - 1))}" rel="prev">Newer</a>`);
+  let last = 0;
+  for (const n of nums) {
+    if (n - last > 1) items.push('<span>…</span>');
+    items.push(n === page ? `<span aria-current="page">${n}</span>` : `<a href="${esc(pageUrl(path, n))}">${n}</a>`);
+    last = n;
+  }
+  if (page < pages) items.push(`<a href="${esc(pageUrl(path, page + 1))}" rel="next">Older</a>`);
+  return `<nav class="pagination" aria-label="Pagination">${items.join(' ')}</nav>`;
 }
 
 function breadcrumbs(base, items) {
@@ -219,18 +248,22 @@ export function createSeo({ db, repo }) {
       const cat = cats.find((c) => c.slug === catMatch[1]);
       if (!cat) return { status: 404, title: 'Category not found', noindex: true, body: '<h1>Category not found</h1><p><a href="/deals">See all deals</a></p>' };
       const hot = query.get('sort') === 'hot';
-      const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', categorySlug: cat.slug, limit: LIST_LIMIT });
+      const pg = pageParam(query);
+      const total = await repo.countDeals({ categorySlug: cat.slug });
+      const pages = Math.max(1, Math.ceil(total / LIST_LIMIT));
+      if (pg > pages) return { status: 404, title: 'Page not found', noindex: true, body: `<h1>Page not found</h1><p><a href="${esc(`/c/${cat.slug}`)}">Back to ${esc(cat.name)} deals</a></p>` };
+      const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', categorySlug: cat.slug, limit: LIST_LIMIT, page: pg });
       const path = `/c/${cat.slug}`;
       const h1 = `${cat.name} deals today`;
       const intro = await introFor('category', cat.slug);
       return {
         status: 200,
-        title: shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`),
+        title: pageTitle(shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`), pg),
         description: await categoryDescription(cat),
-        canonical: `${base}${path}`,
+        canonical: `${base}${pageUrl(path, pg)}`,
         noindex: Boolean(query.get('q')) || hot, // sorted views are thin duplicates of the main list
         jsonld: [breadcrumbs(base, [['Home', '/'], [cat.name, path]]), itemList(base, items)],
-        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Latest ${esc(cat.name)} deals and discounts in India, vetted by the community.</p>`}${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Latest ${esc(cat.name)} deals and discounts in India, vetted by the community.</p>`}${dealListHtml(items)}${pagerHtml(path, pg, pages)}${linksNav(cats, storeList)}`,
       };
     }
 
@@ -238,33 +271,41 @@ export function createSeo({ db, repo }) {
     if (storeMatch) {
       const store = storeList.find((s) => s.slug === storeMatch[1]);
       if (!store) return { status: 404, title: 'Store not found', noindex: true, body: '<h1>Store not found</h1><p><a href="/deals">See all deals</a></p>' };
-      const { items } = await repo.listDeals({ storeName: store.name, limit: LIST_LIMIT });
+      const pg = pageParam(query);
+      const total = await repo.countDeals({ storeName: store.name });
+      const pages = Math.max(1, Math.ceil(total / LIST_LIMIT));
+      if (pg > pages) return { status: 404, title: 'Page not found', noindex: true, body: `<h1>Page not found</h1><p><a href="${esc(`/store/${store.slug}`)}">Back to ${esc(store.name)} deals</a></p>` };
+      const { items } = await repo.listDeals({ storeName: store.name, limit: LIST_LIMIT, page: pg });
       const path = `/store/${store.slug}`;
       const h1 = `${store.name} deals today`;
       const intro = await introFor('store', store.slug);
       return {
         status: 200,
-        title: shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`),
+        title: pageTitle(shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`), pg),
         description: await storeDescription(store),
-        canonical: `${base}${path}`,
+        canonical: `${base}${pageUrl(path, pg)}`,
         jsonld: [breadcrumbs(base, [['Home', '/'], [`${store.name} deals`, path]]), itemList(base, items)],
-        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>`}${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>`}${dealListHtml(items)}${pagerHtml(path, pg, pages)}${linksNav(cats, storeList)}`,
       };
     }
 
     if (pathname === '/deals') {
       const q = (query.get('q') || '').trim();
       const hot = query.get('sort') === 'hot';
-      const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', q: q.slice(0, 100) || null, limit: LIST_LIMIT });
+      const plain = !q && !hot;
+      const pg = plain ? pageParam(query) : 1;
+      const pages = plain ? Math.max(1, Math.ceil((await repo.countDeals()) / LIST_LIMIT)) : 1;
+      if (pg > pages) return { status: 404, title: 'Page not found', noindex: true, body: '<h1>Page not found</h1><p><a href="/deals">See all deals</a></p>' };
+      const { items } = await repo.listDeals({ sort: hot ? 'hot' : 'new', q: q.slice(0, 100) || null, limit: LIST_LIMIT, page: pg });
       const h1 = q ? `Deals matching “${q}”` : hot ? 'Popular deals in India right now' : 'All deals: latest offers in India';
       return {
         status: 200,
-        title: `${h1} | ${SITE}`,
+        title: pageTitle(`${h1} | ${SITE}`, pg),
         description: await listDescription(hot),
-        canonical: `${base}/deals`,
+        canonical: `${base}${pageUrl('/deals', pg)}`,
         noindex: Boolean(q) || hot, // the sorted view is a thin duplicate of /deals
         jsonld: [itemList(base, items)],
-        body: `<h1>${esc(h1)}</h1>${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>${esc(h1)}</h1>${dealListHtml(items)}${plain ? pagerHtml('/deals', pg, pages) : ''}${linksNav(cats, storeList)}`,
       };
     }
 
@@ -292,7 +333,16 @@ export function createSeo({ db, repo }) {
     }
 
     // Static content pages (privacy, terms, feedback…): indexable, rendered by the SPA.
-    return { status: 200, title: SITE_TITLE, description: SITE_DESC, canonical: `${base}${pathname}`, body: '' };
+    const info = STATIC_PAGES[pathname];
+    return { status: 200, title: info?.title || SITE_TITLE, description: info?.description || SITE_DESC, canonical: `${base}${pathname}`, body: '' };
+  }
+
+  /** True when an older deal would get the same page title as this one (the newer one gets " (#id)"). */
+  async function titleCollides(d) {
+    const mine = dealMetaTitle(d);
+    const lead = String(d.title).replace(/\s+/g, ' ').trim().slice(0, 20).replace(/[\\%_]/g, (c) => `\\${c}`);
+    const rows = await db.all("SELECT id, title FROM deals WHERE status = 'active' AND merged_into IS NULL AND id < ? AND title LIKE ? ESCAPE '\\'", d.id, `${lead}%`);
+    return rows.some((r) => dealMetaTitle(r) === mine);
   }
 
   async function dealPage(base, id) {
@@ -334,7 +384,7 @@ export function createSeo({ db, repo }) {
       .join('');
     return {
       status: 200,
-      title: dealMetaTitle(d),
+      title: dealMetaTitle(d, { disambiguate: await titleCollides(d) }),
       description: dealMetaDescription(d),
       ogTitle: d.title,
       canonical: url,
