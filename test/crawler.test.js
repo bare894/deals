@@ -191,6 +191,8 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       product('900004', 'Dyson Air Purifier HP07', 40000, 52900, ['Air Purifiers'], 'OUT_OF_STOCK'),
       product('900005', 'vivo X500 Pro 5G (pre-book)', 5000, 199999, ['Smartphones']), // a booking amount
       product('900006', ' Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 76999, 129490, ['Laptops']), // same product, another SKU
+      { ...product('900007', 'Zebronics BT Speaker Sound Feast 270', 700, 2000, ['Speakers']), small_image: { url: 'https://vsprod.vijaysales.com/media/catalog/product/placeholder/default/vsdefault_1.png' } }, // no image yet
+      product('900008', 'boAt Aavante Bar A2060 (P230729)', 3000, 9000, ['Speakers']), // stub title with an internal code
     ],
   ];
   const calls = [];
