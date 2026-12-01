@@ -263,17 +263,17 @@ async function crawl() {
 // ---------- JOB: ga4 ----------
 async function ga4() {
   const run = (body) => g(`https://analyticsdata.googleapis.com/v1beta/properties/${GA4_PROPERTY}:runReport`, 'POST', body);
-  const daily = await run({
+  const tot = await run({ dateRanges: [{ startDate: '6daysAgo', endDate: 'today' }], dimensions: [{ name: 'date' }], metrics: [{ name: 'sessions' }, { name: 'totalUsers' }] });
+  const org = await run({
     dateRanges: [{ startDate: '6daysAgo', endDate: 'today' }], dimensions: [{ name: 'date' }, { name: 'sessionDefaultChannelGroup' }],
-    metrics: [{ name: 'sessions' }, { name: 'totalUsers' }],
+    metrics: [{ name: 'sessions' }],
   });
+  const fmt = (d) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
   const byDate = {};
-  for (const r of daily.rows || []) {
-    const d = r.dimensionValues[0].value; const date = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
-    const o = (byDate[date] ||= { ga_sessions: 0, ga_users: 0, ga_organic_sessions: 0 });
-    const s = +r.metricValues[0].value, u = +r.metricValues[1].value;
-    o.ga_sessions += s; o.ga_users += u;
-    if (r.dimensionValues[1].value === 'Organic Search') o.ga_organic_sessions += s;
+  for (const r of tot.rows || []) byDate[fmt(r.dimensionValues[0].value)] = { ga_sessions: +r.metricValues[0].value, ga_users: +r.metricValues[1].value, ga_organic_sessions: 0 };
+  for (const r of org.rows || []) {
+    const date = fmt(r.dimensionValues[0].value);
+    if (r.dimensionValues[1].value === 'Organic Search' && byDate[date]) byDate[date].ga_organic_sessions += +r.metricValues[0].value;
   }
   let drows = await readTable('Daily');
   for (const [date, patch] of Object.entries(byDate)) {
@@ -319,7 +319,8 @@ async function gsc() {
   const pages = await readTable('Pages');
   for (const p of pages) { const r = m.get(p.url); p.clicks_28d = r ? r.clicks : 0; p.impressions_28d = r ? r.impressions : 0; p.position_28d = r ? Number(r.position.toFixed(1)) : ''; }
   // URL inspection: oldest first
-  const order = [...pages].sort((a, b) => (a.gsc_inspected_at || '') < (b.gsc_inspected_at || '') ? -1 : 1).slice(0, INSPECT_PER_RUN);
+  const prio = (p) => (p.type === 'home' || p.type === 'category' || p.type === 'store' ? 0 : p.has_details_text === 'yes' ? 1 : 2);
+  const order = [...pages].sort((a, b) => prio(a) - prio(b) || ((a.gsc_inspected_at || '') < (b.gsc_inspected_at || '') ? -1 : 1)).slice(0, INSPECT_PER_RUN);
   let inspected = 0, failures = 0;
   for (const p of order) {
     try {
