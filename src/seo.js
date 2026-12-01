@@ -74,6 +74,7 @@ function dealListHtml(deals) {
 
 const pageParam = (query) => { const n = parseInt(query.get('page') || '1', 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, 1000) : 1; };
 const pageTitle = (t, pg) => (pg > 1 ? `${t.replace(/ \| ShareDeals(\.in)?$/, '')} - Page ${pg} | ShareDeals` : t);
+const pageDesc = (d, pg) => (pg > 1 ? `${String(d).replace(/\.?$/, '')}. Page ${pg}.` : d);
 const pageUrl = (path, n) => (n > 1 ? `${path}?page=${n}` : path);
 
 /** Real <a href> page links so crawlers can reach every deal: all pages when few, else a window plus the ends. */
@@ -259,7 +260,7 @@ export function createSeo({ db, repo }) {
       return {
         status: 200,
         title: pageTitle(shortTitle(`${cat.name} Deals in India Today`, `${cat.name} Deals Today`), pg),
-        description: await categoryDescription(cat),
+        description: pageDesc(await categoryDescription(cat), pg),
         canonical: `${base}${pageUrl(path, pg)}`,
         noindex: Boolean(query.get('q')) || hot, // sorted views are thin duplicates of the main list
         jsonld: [breadcrumbs(base, [['Home', '/'], [cat.name, path]]), itemList(base, items)],
@@ -282,7 +283,7 @@ export function createSeo({ db, repo }) {
       return {
         status: 200,
         title: pageTitle(shortTitle(`${store.name} Deals & Offers Today`, `${store.name} Deals Today`), pg),
-        description: await storeDescription(store),
+        description: pageDesc(await storeDescription(store), pg),
         canonical: `${base}${pageUrl(path, pg)}`,
         jsonld: [breadcrumbs(base, [['Home', '/'], [`${store.name} deals`, path]]), itemList(base, items)],
         body: `<h1>${esc(h1)}</h1>${intro ? introHtml(intro) : `<p>Every live ${esc(store.name)} deal on ShareDeals, newest first.</p>`}${dealListHtml(items)}${pagerHtml(path, pg, pages)}${linksNav(cats, storeList)}`,
@@ -301,7 +302,7 @@ export function createSeo({ db, repo }) {
       return {
         status: 200,
         title: pageTitle(`${h1} | ${SITE}`, pg),
-        description: await listDescription(hot),
+        description: pageDesc(await listDescription(hot), pg),
         canonical: `${base}${pageUrl('/deals', pg)}`,
         noindex: Boolean(q) || hot, // the sorted view is a thin duplicate of /deals
         jsonld: [itemList(base, items)],
