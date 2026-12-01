@@ -192,7 +192,7 @@ export function createSeo({ db, repo }) {
   const storeBySlug = async (slug) => (await stores()).find((s) => s.slug === slug) || null;
 
   function linksNav(cats, storeList) {
-    return `<nav aria-label="Browse"><h2>Categories</h2><ul>${cats.map((c) => `<li><a href="/c/${esc(c.slug)}">${esc(c.name)} deals</a></li>`).join('')}</ul>
+    return `<nav aria-label="Browse"><p><a href="/deals">All deals</a></p><h2>Categories</h2><ul>${cats.map((c) => `<li><a href="/c/${esc(c.slug)}">${esc(c.name)} deals</a></li>`).join('')}</ul>
       <h2>Stores</h2><ul>${storeList.slice(0, 20).map((s) => `<li><a href="/store/${esc(s.slug)}">${esc(s.name)} deals</a></li>`).join('')}</ul></nav>`;
   }
 
