@@ -1,5 +1,5 @@
 // Daily deal crawler. Once a day (from 03:00 IST) it asks each store source for products, keeps the
-// ones that fit, and posts them as the ShareDeals Bot account, like a person posting a link:
+// ones that fit, and posts them as the Sharedeals Admin account, like a person posting a link:
 //   • a deal needs a discount (price below MRP, at most 80% off) and a category we cover (CRAWLER_CATEGORIES);
 //   • it needs at least CRAWLER_MIN_REVIEWS reviews, except from sources without reviews (Souled Store);
 //   • biggest discounts first, at most CRAWLER_MAX_POSTS new deals per source per day, and at most
@@ -13,7 +13,7 @@ import { safeFetch, guessCategory, decodeEntities } from './scrape.js';
 import { resolveLink, validateDealBody, validateOfferBody } from './routes/common.js';
 
 const IST_MS = 5.5 * 3600_000;
-const BOT = { handle: 'ShareDealsBot', email: 'bot@sharedeals.in' };
+const BOT = { handle: 'Sharedeals Admin', email: 'bot@sharedeals.in' };
 
 export function crawlerConfigFromEnv(env = process.env) {
   const num = (v, d) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : d);
@@ -25,6 +25,7 @@ export function crawlerConfigFromEnv(env = process.env) {
     maxPerType: num(env.CRAWLER_MAX_PER_TYPE, 3),
     hourIst: num(env.CRAWLER_HOUR_IST, 3),
     delayMs: num(env.CRAWLER_DELAY_MS, 600),
+    maxDiscount: num(env.CRAWLER_MAX_DISCOUNT, 0.65), // fraction off; above this the MRP is probably inflated
   };
 }
 
@@ -278,8 +279,8 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         skip(item.inStock === false ? 'out_of_stock' : 'no_discount');
         continue;
       }
-      // Over 80% off is almost always a pre-booking token amount or a made-up MRP, not a deal.
-      if (item.price < item.mrp * 0.2) {
+      // Deep discounts are almost always a pre-booking token amount or a made-up MRP, not a deal.
+      if (item.price < item.mrp * (1 - (config.maxDiscount ?? 0.8))) {
         skip('implausible_discount');
         continue;
       }
