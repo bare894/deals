@@ -149,6 +149,16 @@ export function createRepo(db, { amazonTag = null } = {}) {
     return { items: await attachMyVotes(items, user), page, hasMore: rows.length > limit };
   }
 
+  /** How many deals the public lists show for a category or store (for page links). */
+  async function countDeals({ categorySlug, storeName } = {}) {
+    const where = ["d.status = 'active'", 'd.expired_at IS NULL'];
+    const params = [];
+    if (categorySlug) { where.push('c.slug = ?'); params.push(categorySlug); }
+    if (storeName) { where.push("EXISTS (SELECT 1 FROM offers o WHERE o.deal_id = d.id AND o.status = 'active' AND o.store = ?)"); params.push(storeName); }
+    const row = await db.get(`SELECT COUNT(*) AS n FROM deals d LEFT JOIN categories c ON c.id = d.category_id WHERE ${where.join(' AND ')}`, ...params);
+    return Number(row?.n || 0);
+  }
+
   /**
    * Deals like this one, for the carousel under a deal page: the same category, ranked by how
    * many title words they share (brand, product type…), then newest. At most `limit`.
@@ -470,7 +480,7 @@ export function createRepo(db, { amazonTag = null } = {}) {
 
   return {
     DEAL_SELECT, serializeDeal, serializeOffer, getDealRow, getOfferRow, getDeal, dealOffers, findActiveOfferByHash, storeOnDeal,
-    attachMyVotes, blockedIds, listDeals, similar, latest, hotSlice, forYou, userInterests, findMatches, duplicatePairs,
+    attachMyVotes, blockedIds, listDeals, countDeals, similar, latest, hotSlice, forYou, userInterests, findMatches, duplicatePairs,
     refreshDealPricing, createDealWithOffer, addOffer, setOfferStatus, removeDeal, restoreDeal, mergeDeals, logAction, resolveReports,
   };
 }
