@@ -151,6 +151,24 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
       }
       return items;
     },
+    // The product page's own structured data is the last word: the catalogue API's stock flag and price
+    // can lag it. A page that is gone (404/410) is skipped too; other fetch trouble keeps the API's data.
+    async enrich(item) {
+      let r;
+      try {
+        r = await fetch(item.url, { maxBytes: 3_000_000 });
+      } catch {
+        return;
+      }
+      if (r.status === 404 || r.status === 410) throw new Error(`HTTP ${r.status}`);
+      if (r.status !== 200) return;
+      const offers = ldOfType(jsonLdNodes(r.body), 'Product')?.offers;
+      const offer = [offers].flat()[0];
+      if (!offer) return;
+      if (/OutOfStock|SoldOut|Discontinued/i.test(String(offer.availability || ''))) item.inStock = false;
+      const price = Number(offer.price ?? offer.lowPrice);
+      if (price > 0) item.pagePrice = price;
+    },
   };
 }
 
@@ -296,6 +314,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
     // Kind of product: the store's product type, else the start of the title ("Signature Laces: …").
     const kind = (item) => String(item.labels?.at(-1) || String(item.title || '').split(/[:|-]/)[0]).trim().toLowerCase();
     const perKind = new Map();
+    let enriched = 0;
     for (const { item, link } of fresh) {
       if (stats.posted >= config.maxPostsPerSource) {
         skip('daily_limit');
@@ -308,6 +327,11 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         continue;
       }
       if (src.enrich) {
+        // Page fetches are slow and polite: cap how many a run spends on candidates that then get skipped.
+        if (++enriched > config.maxPostsPerSource * 4) {
+          skip('daily_limit');
+          continue;
+        }
         try {
           await src.enrich(item);
         } catch {
@@ -316,6 +340,15 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         } finally {
           await wait();
         }
+      }
+      if (item.inStock === false) {
+        skip('out_of_stock');
+        continue;
+      }
+      // The product page shows a different price than the catalogue: one of them is stale, so don't post.
+      if (item.pagePrice && Math.abs(item.pagePrice - item.price) > item.price * 0.02) {
+        skip('price_mismatch');
+        continue;
       }
       const cat = category(item) || src.defaultCategory;
       if (!config.categories.includes(cat) || !cats.has(cat)) {
