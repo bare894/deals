@@ -113,7 +113,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     const deal = await repo.getDeal(row.id, { includeRemovedOffers: isMod(user) });
     deal.myVote = 0;
     deal.bookmarked = false;
-    deal.canEdit = Boolean(user && user.id === row.submitted_by && row.status === 'active');
+    deal.canEdit = Boolean(user && (user.id === row.submitted_by || user.role === 'admin') && row.status === 'active');
     deal.canExpire = Boolean(user && (user.id === row.submitted_by || isMod(user)) && row.status === 'active');
     deal.canRestoreExpired = Boolean(deal.canExpire && (isMod(user) || row.expired_by === user.id));
     deal.priceHighVotes = (await db.get("SELECT COUNT(*) AS n FROM votes WHERE deal_id = ? AND reason = 'price_high'", row.id)).n;
@@ -190,11 +190,15 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     return { deal: await repo.getDeal(id) };
   });
 
-  // Product-level edits belong to the deal's creator; store listings are edited by their posters.
+  // Product-level edits belong to the deal's creator (and admins); store listings are edited by their posters.
   route('PATCH', '/api/deals/:id', { auth: true, active: true }, async ({ params, body, user }) => {
     const row = await repo.getDealRow(Number(params.id));
     if (!row || row.status !== 'active') throw new HttpError(404, 'Deal not found');
-    if (row.submitted_by !== user.id) throw new HttpError(403, 'Only the person who posted this deal can edit its details');
+    const isOwner = row.submitted_by === user.id;
+    // Admins can edit the product details of any deal (title, image, category, description), e.g. to
+    // add a description for search engines. Prices and store listings stay with their posters.
+    if (!isOwner && user.role !== 'admin') throw new HttpError(403, 'Only the person who posted this deal can edit its details');
+    if (!isOwner) body = { title: row.title, imageUrl: row.image_url, categoryId: row.category_id, details: row.details, ...body };
     const d = await validateDealBody(db, body);
     // The form also carries the price, MRP and store of the poster's own store listing.
     const own = body.price !== undefined
@@ -215,6 +219,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
         await repo.refreshDealPricing(row.id);
       }
     });
+    if (!isOwner) await repo.logAction(user.id, 'deal', row.id, 'edit details', null);
     return { deal: await repo.getDeal(row.id) };
   });
 
