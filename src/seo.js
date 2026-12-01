@@ -99,6 +99,17 @@ export function createSeo({ db, repo }) {
     return [...bySlug.values()];
   }
 
+  /** Top categories and stores by live deal count, with links: for the home page body. */
+  async function popularBlock(storeList) {
+    const catRows = await db.all(
+      `SELECT c.name, c.slug, COUNT(*) AS n FROM deals d JOIN categories c ON c.id = d.category_id
+        WHERE d.status = 'active' AND c.active = 1 AND c.name <> 'Other' GROUP BY c.name, c.slug ORDER BY n DESC LIMIT 8`,
+    );
+    const item = (href, name, n) => `<li><a href="${esc(href)}">${esc(name)} deals</a> (${Number(n)})</li>`;
+    return `<section><h2>Popular categories</h2><ul>${catRows.map((c) => item(`/c/${c.slug}`, c.name, c.n)).join('')}</ul>
+      <h2>Top stores</h2><ul>${storeList.slice(0, 8).map((st) => item(`/store/${st.slug}`, st.name, st.count)).join('')}</ul></section>`;
+  }
+
   const countLabel = (n, what) => `${n} live ${what}${n === 1 ? '' : 's'}`;
   async function totalDeals() {
     return Number((await db.get("SELECT COUNT(*) AS n FROM deals WHERE status = 'active'"))?.n || 0);
@@ -256,7 +267,7 @@ export function createSeo({ db, repo }) {
           { '@context': 'https://schema.org', '@type': 'Organization', name: 'ShareDeals.in', url: `${base}/`, logo: `${base}/icon-512.png` },
           itemList(base, items),
         ],
-        body: `<h1>Best deals in India today, vetted by the community</h1>${dealListHtml(items)}${linksNav(cats, storeList)}`,
+        body: `<h1>Best deals in India today, vetted by the community</h1>${await popularBlock(storeList)}${dealListHtml(items)}${linksNav(cats, storeList)}`,
       };
     }
 
@@ -270,6 +281,12 @@ export function createSeo({ db, repo }) {
     const image = absImage(base, d);
     const offers = (d.offers || []).filter((o) => o.status === 'active');
     const related = await repo.similar(d.id, 10);
+    const storeMatch = d.store ? (await stores()).find((st) => st.name === d.store) : null;
+    const moreLinks = [
+      d.category ? `<a href="/c/${esc(d.category.slug)}">More ${esc(d.category.name)} deals</a>` : '',
+      storeMatch ? `<a href="/store/${esc(storeMatch.slug)}">More ${esc(storeMatch.name)} deals</a>` : '',
+    ].filter(Boolean);
+    const moreLinksHtml = moreLinks.length ? `<p class="more-links">${moreLinks.join(' · ')}</p>` : '';
     const crumbs = [['Home', '/'], d.category ? [d.category.name, `/c/${d.category.slug}`] : ['All deals', '/deals'], [d.title, dealPath(d)]];
     const product = {
       '@context': 'https://schema.org',
@@ -315,7 +332,8 @@ export function createSeo({ db, repo }) {
         ${d.details ? `<p>${esc(d.details)}</p>` : ''}
         ${offerRows ? `<h2>Where to buy</h2><ul>${offerRows}</ul>` : ''}
         <p>Posted by @${esc(d.poster.handle || 'deleted user')} · ${d.commentCount} comments</p></article>
-        ${related.length ? `<h2>Similar deals</h2>${dealListHtml(related)}` : ''}`,
+        ${related.length ? `<h2>Similar deals</h2>${dealListHtml(related)}` : ''}
+        ${moreLinksHtml}`,
     };
   }
 
