@@ -71,7 +71,7 @@ const announced = [];
 function crawler(sources, config = {}) {
   return createCrawler({
     db, repo, blocklist: createBlocklist(db), push: null, indexNow: { queue: (ids) => announced.push(...ids) }, resolveUrl: async (u) => u, approvedStores: APPROVED_STORES,
-    sources, config: { ...crawlerConfigFromEnv({}), ...config }, log: { log() {}, error() {} }, pause: async () => {},
+    sources, config: { ...crawlerConfigFromEnv({ CRAWLER_MAX_DISCOUNT: '0.8' }), ...config }, log: { log() {}, error() {} }, pause: async () => {},
   });
 }
 const DAY = 864e5;
@@ -80,7 +80,7 @@ let clock = Date.UTC(2026, 10, 30, 0, 0); // 05:30 IST
 const botDeals = () =>
   db.all(`SELECT d.title, d.expired_at, c.name AS category, o.price_cents, o.full_price_cents, o.store, o.source_url
             FROM deals d JOIN offers o ON o.deal_id = d.id JOIN users u ON u.id = d.submitted_by JOIN categories c ON c.id = d.category_id
-           WHERE u.handle = 'ShareDealsBot' ORDER BY d.id`);
+           WHERE u.handle = 'Sharedeals Admin' ORDER BY d.id`);
 
 test('Souled Store: whole catalogue, no review rule, biggest discounts first, once a day', async () => {
   const pricing = {
@@ -207,4 +207,9 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
     ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'Electronics', 7749900, 12949000, 'https://www.vijaysales.com/p/900001/item-900001'],
     ['AO Smith Intelli Plus UV Water Purifier', 'Home & Kitchen', 930900, 1360000, 'https://www.vijaysales.com/p/900002/item-900002'],
   ]);
+});
+
+test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
+  assert.equal(crawlerConfigFromEnv({}).maxDiscount, 0.65);
+  assert.equal(crawlerConfigFromEnv({ CRAWLER_MAX_DISCOUNT: '0.5' }).maxDiscount, 0.5);
 });
