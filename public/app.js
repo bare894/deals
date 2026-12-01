@@ -1048,24 +1048,30 @@ async function listingsPage({ query, alive, categorySlug = '', storeSlug = '' })
   $('#alert-from-search')?.addEventListener('click', () => createAlert(q));
   const feed = $('#feed');
   const moreBox = $('#load-more');
-  let page = 0;
+  // /deals?page=N (the crawlable pages, 60 deals each): start the feed at that offset, 20 per request.
+  const startN = !q && sort === 'new' ? Math.max(1, Math.min(1000, parseInt(query.get('page') || '1', 10) || 1)) : 1;
+  const pageSize = startN > 1 ? 20 : 24;
+  let page = startN > 1 ? 3 * (startN - 1) : 0;
+  let firstLoad = true;
   let loading = false;
   let hasMore = true;
   async function load() {
     if (loading || !hasMore) return;
     loading = true;
     try {
-      const params = new URLSearchParams({ sort, page: String(page + 1), limit: '24' });
+      const params = new URLSearchParams({ sort, page: String(page + 1), limit: String(pageSize) });
       if (category) params.set('category', category);
       if (storeSlug) params.set('store', storeSlug);
       if (q) params.set('q', q);
       const data = await api(`/api/deals?${params}`);
       if (!alive()) return;
-      if (page === 0) feed.innerHTML = '';
+      const first = firstLoad;
+      firstLoad = false;
+      if (first) feed.innerHTML = '';
       page = data.page;
       hasMore = data.hasMore;
-      feed.insertAdjacentHTML('beforeend', String(html`${data.items.map((d, i) => dealCard(d, { hot: sort === 'hot', priority: page === 1 && i < 2 }))}`));
-      if (page === 1 && !data.items.length) {
+      feed.insertAdjacentHTML('beforeend', String(html`${data.items.map((d, i) => dealCard(d, { hot: sort === 'hot', priority: first && i < 2 }))}`));
+      if (first && !data.items.length) {
         feed.outerHTML = String(
           emptyState('No deals found', q ? 'Try a different search.' : 'Be the first to post one!', html`<a class="btn btn-primary" href="/submit">Post a deal</a>`),
         );
