@@ -256,6 +256,13 @@ test('end-to-end: auth, submit, dedup, vote, comment, bookmark, moderation', asy
 
   await t.test('only the poster can edit', async () => {
     assert.equal((await voter.patch(`/api/deals/${dealId}`, dealBody('https://shop.com/p/1'))).status, 403);
+    // A moderator can't edit it, an admin can: only the description changes, the title and price stay.
+    assert.equal((await mod.patch(`/api/deals/${dealId}`, { details: 'x' })).status, 403);
+    const before = (await anon.get(`/api/deals/${dealId}`)).data.deal;
+    const byAdmin = await admin.patch(`/api/deals/${dealId}`, { details: 'A longer description for search engines.' });
+    assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.data));
+    assert.deepEqual([byAdmin.data.deal.details, byAdmin.data.deal.title, byAdmin.data.deal.price], ['A longer description for search engines.', before.title, before.price]);
+    assert.equal((await admin.patch(`/api/deals/${dealId}`, { price: '1', details: 'A longer description for search engines.' })).data.deal.price, before.price, "an admin edit never touches someone else's price");
     const r = await poster.patch(`/api/deals/${dealId}`, dealBody('https://shop.com/p/1', { title: 'Edited title' }));
     assert.equal(r.status, 200);
     assert.equal(r.data.deal.title, 'Edited title');
