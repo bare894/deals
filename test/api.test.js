@@ -584,7 +584,7 @@ test('CSRF defenses on mutating requests', async () => {
 test('deal pages render escaped Open Graph tags; SPA fallback works', async () => {
   const c = client();
   await c.login('voter');
-  const r = await c.post('/api/deals', dealBody('https://og.com/x', { title: 'Big "Sale" <b>now</b>' }));
+  const r = await c.post('/api/deals', dealBody('https://og.com/x', { title: 'Big "Sale" <b>now</b>', details: '' }));
   const page = await fetch(`${base}/deals/${r.data.deal.id}`).then((res) => res.text());
   assert.match(page, /<meta property="og:title" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt;">/);
   assert.match(page, /og:description" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; for ₹19\.99 \(MRP ₹39\.99, 50% off\) on Shop\./);
