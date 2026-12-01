@@ -193,17 +193,26 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       product('900006', ' Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 76999, 129490, ['Laptops']), // same product, another SKU
       { ...product('900007', 'Zebronics BT Speaker Sound Feast 270', 700, 2000, ['Speakers']), small_image: { url: 'https://vsprod.vijaysales.com/media/catalog/product/placeholder/default/vsdefault_1.png' } }, // no image yet
       product('900008', 'boAt Aavante Bar A2060 (P230729)', 3000, 9000, ['Speakers']), // stub title with an internal code
+      product('900009', 'Philips Air Fryer HD9200', 4000, 7000, ['Air Fryers']), // the catalogue says in stock, its page says sold out
+      product('900010', 'Prestige Induction Cooktop', 2000, 3500, ['Induction Cooktops']), // the page shows another price
     ],
   ];
   const calls = [];
+  const productPage = (availability, price) => ({ status: 200, body: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { '@type': 'AggregateOffer', availability: `https://schema.org/${availability}`, price: String(price), lowPrice: String(price) } })}</script>` });
   const fetch = async (u) => {
     calls.push(u);
+    if (String(u).includes('/p/')) {
+      if (u.includes('900009')) return productPage('OutOfStock', 4000);
+      if (u.includes('900010')) return productPage('InStock', 2600);
+      return productPage('InStock', Number(u.match(/\/p\/(\d+)/)[1]) === 900001 ? 77499 : 9309);
+    }
     const page = Number(decodeURIComponent(u).match(/currentPage:(\d+)/)[1]);
     return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: pages.length }, items: pages[page - 1] } } }) };
   };
   const stats = await crawler([vijaySalesSource({ fetch })]).runOnce({ force: true, now: clock + 40 * DAY });
-  assert.equal(calls.length, 2, 'every catalogue page, nothing else');
-  assert.deepEqual(stats.vijaysales, { found: 5, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1, out_of_stock: 1, implausible_discount: 1 } });
+  assert.equal(calls.filter((c) => !c.includes('/p/')).length, 2, 'every catalogue page');
+  assert.equal(calls.filter((c) => c.includes('/p/')).length, 4, 'a product page only for deals about to be posted');
+  assert.deepEqual(stats.vijaysales, { found: 7, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1, out_of_stock: 2, implausible_discount: 1, price_mismatch: 1 } });
   const posted = (await botDeals()).filter((d) => d.store === 'Vijay Sales');
   assert.deepEqual(posted.map((d) => [d.title, d.category, d.price_cents, d.full_price_cents, d.source_url]), [
     ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'Electronics', 7749900, 12949000, 'https://www.vijaysales.com/p/900001/item-900001'],
