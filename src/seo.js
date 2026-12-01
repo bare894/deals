@@ -36,10 +36,24 @@ function dealDescription(d) {
     .join(' ');
 }
 
-const absImage = (base, d) => {
-  const p = d.imageUrl || `/img/placeholder.svg?t=${encodeURIComponent(d.title.slice(0, 20))}`;
-  return p.startsWith('/') ? `${base}${p}` : p;
+// A store's grey "no image" picture is not a product photo: leave it out of structured data and previews.
+const isPlaceholderImage = (u) => !u || /\/placeholder\//i.test(String(u));
+const realImage = (base, d) => {
+  if (isPlaceholderImage(d.imageUrl)) return null;
+  return d.imageUrl.startsWith('/') ? `${base}${d.imageUrl}` : d.imageUrl;
 };
+const absImage = (base, d) => realImage(base, d) || `${base}/img/og-image.png`;
+
+/** Longer description for a product's structured data: what it is, price, discount and where. */
+function productDescription(d) {
+  const price = priceText(d);
+  const parts = [d.title];
+  if (price) parts.push(`${price}${d.fullPrice > d.price ? ` (MRP ${inr(d.fullPrice)}${d.discountPct ? `, ${d.discountPct}% off` : ''})` : ''} on ${d.store}`);
+  if (d.category?.name) parts.push(`Category: ${d.category.name}`);
+  if (d.offerCount > 1) parts.push(`Compare prices at ${d.offerCount} stores`);
+  parts.push('Shared and voted on by the ShareDeals community in India');
+  return parts.join('. ') + '.';
+}
 
 function dealListHtml(deals) {
   if (!deals.length) return '<p>No deals here yet.</p>';
@@ -137,8 +151,8 @@ export function createSeo({ db, repo }) {
         status: 200,
         title: `${h1}: best ${cat.name} offers & discounts in India | ${SITE}`,
         description: `Today's best ${cat.name} deals, offers and price drops from Amazon, Flipkart, Myntra and more, posted and voted on by the ShareDeals community.`,
-        canonical: `${base}${path}${hot ? '?sort=hot' : ''}`,
-        noindex: Boolean(query.get('q')),
+        canonical: `${base}${path}`,
+        noindex: Boolean(query.get('q')) || hot, // sorted views are thin duplicates of the main list
         jsonld: [breadcrumbs(base, [['Home', '/'], [cat.name, path]]), itemList(base, items)],
         body: `<h1>${esc(h1)}</h1><p>Latest ${esc(cat.name)} deals and discounts in India, vetted by the community.</p>${dealListHtml(items)}${linksNav(cats, storeList)}`,
       };
@@ -170,8 +184,8 @@ export function createSeo({ db, repo }) {
         status: 200,
         title: `${h1} | ${SITE}`,
         description: hot ? 'The most upvoted deals in India right now, from Amazon, Flipkart, Myntra, AJIO, Nykaa and more.' : SITE_DESC,
-        canonical: `${base}/deals${hot ? '?sort=hot' : ''}`,
-        noindex: Boolean(q),
+        canonical: `${base}/deals`,
+        noindex: Boolean(q) || hot, // the sorted view is a thin duplicate of /deals
         jsonld: [itemList(base, items)],
         body: `<h1>${esc(h1)}</h1>${dealListHtml(items)}${linksNav(cats, storeList)}`,
       };
@@ -215,8 +229,8 @@ export function createSeo({ db, repo }) {
       '@context': 'https://schema.org',
       '@type': 'Product',
       name: d.title,
-      image: [image],
-      description: (d.details || dealDescription(d)).slice(0, 5000),
+      ...(realImage(base, d) ? { image: [realImage(base, d)] } : {}),
+      description: (d.details || productDescription(d)).slice(0, 5000),
       ...(d.category ? { category: d.category.name } : {}),
       ...(d.gtin ? { gtin: d.gtin } : {}),
       ...(d.mpn ? { mpn: d.mpn } : {}),
@@ -318,7 +332,6 @@ export function createSeo({ db, repo }) {
     const urls = [
       [`${base}/`, newest, 'hourly', '1.0'],
       [`${base}/deals`, newest, 'hourly', '0.9'],
-      [`${base}/deals?sort=hot`, newest, 'hourly', '0.8'],
       ...(await categories()).map((c) => [`${base}/c/${c.slug}`, newest, 'daily', '0.8']),
       ...(await stores()).map((s) => [`${base}/store/${s.slug}`, newest, 'daily', '0.8']),
       ...deals.map((d) => [`${base}${dealPath(d)}`, iso(d.t), 'weekly', '0.6']),
