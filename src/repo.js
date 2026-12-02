@@ -180,8 +180,37 @@ export function createRepo(db, { amazonTag = null } = {}) {
       .map((x) => serializeDeal(x.r));
   }
 
+  /**
+   * Newest deals, interleaved across stores so one retailer's posting burst doesn't fill
+   * the list: round-robin over stores, each store's own deals newest-first. Older deals
+   * from less-represented stores get pulled in, keeping several retailers in the mix.
+   */
   async function latest(limit) {
-    return (await db.all(`${DEAL_SELECT} WHERE d.status = 'active' AND d.expired_at IS NULL ORDER BY d.created_at DESC LIMIT ?`, limit)).map((r) => serializeDeal(r));
+    const rows = await db.all(
+      `${DEAL_SELECT} WHERE d.status = 'active' AND d.expired_at IS NULL ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
+      Math.max(limit * 5, 500),
+    );
+    const byStore = new Map();
+    for (const row of rows) {
+      const key = (row.best_store || '').toLowerCase();
+      if (!byStore.has(key)) byStore.set(key, []);
+      byStore.get(key).push(row);
+    }
+    // Store queues in order of their newest deal (rows arrive newest-first).
+    const queues = [...byStore.values()];
+    const mixed = [];
+    while (mixed.length < limit) {
+      let took = false;
+      for (const q of queues) {
+        if (mixed.length >= limit) break;
+        if (q.length) {
+          mixed.push(q.shift());
+          took = true;
+        }
+      }
+      if (!took) break;
+    }
+    return mixed.map((r) => serializeDeal(r));
   }
 
   async function hotSlice(limit) {
