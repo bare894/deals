@@ -8,6 +8,9 @@ import { productScore, productTokens, confidence, MIN_SUGGEST, HIGH_CONFIDENCE }
 
 const discount = (full, price) => (full && price != null && full > price ? Math.round((1 - price / full) * 100) : null);
 
+/** Deals older than this never appear in the home Latest mix. */
+const LATEST_MAX_AGE_MS = 14 * 24 * 3_600_000;
+
 const SIMILAR_STOPWORDS = new Set(['the', 'and', 'with', 'for', 'new', 'all', 'pack', 'set', 'combo', 'men', 'women', 'black', 'white', 'blue', 'size']);
 
 export function createRepo(db, { amazonTag = null } = {}) {
@@ -187,8 +190,8 @@ export function createRepo(db, { amazonTag = null } = {}) {
    */
   async function latest(limit) {
     const rows = await db.all(
-      `${DEAL_SELECT} WHERE d.status = 'active' AND d.expired_at IS NULL ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
-      Math.max(limit * 5, 500),
+      `${DEAL_SELECT} WHERE d.status = 'active' AND d.expired_at IS NULL AND d.created_at > ? ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
+      Date.now() - LATEST_MAX_AGE_MS, Math.max(limit * 5, 500),
     );
     const byStore = new Map();
     for (const row of rows) {
