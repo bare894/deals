@@ -14,6 +14,9 @@ export function registerAuthRoutes({ route, db, rateLimit, mailer, notifySignup 
     user: publicUser(user),
     oauth: oauthProviders,
     demo: process.env.NODE_ENV !== 'production',
+    // The Android app registers for push only when this is on (APP_PUSH_ENABLED=1). Keep it off until
+    // the app ships with google-services.json: the bundled plugin crashes the app without it.
+    pushEnabled: process.env.APP_PUSH_ENABLED === '1',
     stores: Object.values((await stores()) || {}),
     categories: await db.all("SELECT id, name, slug FROM categories WHERE active = 1 ORDER BY name = 'Other', name"),
   }));
