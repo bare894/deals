@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "469320925602",
+    "project_id": "sharedeals-b93f9",
+    "storage_bucket": "sharedeals-b93f9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:469320925602:android:d261262a2ec22e488332fb",
+        "android_client_info": {
+          "package_name": "in.sharedeals.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBk6uzu8RPOOL0ZoE16oKBV6yY3i1Y1EWo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
