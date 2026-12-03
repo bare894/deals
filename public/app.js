@@ -754,7 +754,10 @@ const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).re
 let pushToken = null;
 let pushListening = false;
 async function setupDealAlerts() {
-  if (!native || !state.user || !native.isPluginAvailable?.('PushNotifications')) return;
+  // state.pushEnabled comes from /api/meta (APP_PUSH_ENABLED). The debug build has no
+  // google-services.json, and PushNotifications.register() crashes the whole app without it,
+  // so until Firebase is configured the server keeps this off and we never touch the plugin.
+  if (!native || !state.user || !state.pushEnabled || !native.isPluginAvailable?.('PushNotifications')) return;
   try {
     if (!pushListening) {
       pushListening = true;
@@ -2576,6 +2579,7 @@ async function adminAudit({ shell, query, alive }) {
     state.oauth = meta.oauth || [];
     state.stores = meta.stores || [];
     state.demo = meta.demo;
+    state.pushEnabled = !!meta.pushEnabled;
   } catch {
     /* render signed-out */
   }
