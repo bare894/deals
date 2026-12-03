@@ -1,9 +1,9 @@
 name: SEO monitor
 on:
   schedule:
-    - cron: '30 0 * * *'    # 06:00 IST daily: GA4
-    - cron: '0 1 * * *'     # 06:30 IST daily: Search Console
-    - cron: '30 23 * * 0'   # 05:00 IST Monday: crawl
+    - cron: '2 0 * * *'     # 05:32 IST daily: GA4
+    - cron: '11 0 * * *'    # 05:41 IST daily: Search Console
+    - cron: '7 23 * * 0'    # 04:37 IST Monday: crawl
   workflow_dispatch:
     inputs:
       job:
@@ -30,9 +30,9 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then J="${{ github.event.inputs.job }}"
           else
             case "${{ github.event.schedule }}" in
-              "30 0 * * *") J=ga4 ;;
-              "0 1 * * *") J=gsc ;;
-              "30 23 * * 0") J=crawl ;;
+              "2 0 * * *") J=ga4 ;;
+              "11 0 * * *") J=gsc ;;
+              "7 23 * * 0") J=crawl ;;
             esac
           fi
           echo "job=$J" >> "$GITHUB_OUTPUT"
