@@ -184,9 +184,10 @@ export function createRepo(db, { amazonTag = null } = {}) {
   }
 
   /**
-   * Newest deals, interleaved across stores so one retailer's posting burst doesn't fill
-   * the list: round-robin over stores, each store's own deals newest-first. Older deals
-   * from less-represented stores get pulled in, keeping several retailers in the mix.
+   * Deals for the home Latest list, interleaved across stores so one retailer's posting
+   * burst doesn't dominate, then shuffled so the list isn't strictly newest-first and
+   * older deals get visibility too. Approved by the user Dec 4, 2026 (shuffle, not an
+   * age cap; the 14-day window above stays).
    */
   async function latest(limit) {
     const rows = await db.all(
@@ -212,6 +213,11 @@ export function createRepo(db, { amazonTag = null } = {}) {
         }
       }
       if (!took) break;
+    }
+    // Fisher-Yates shuffle: random order on every load.
+    for (let i = mixed.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
     }
     return mixed.map((r) => serializeDeal(r));
   }
