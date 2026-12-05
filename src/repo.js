@@ -25,16 +25,14 @@ export function createRepo(db, { amazonTag = null } = {}) {
 
   // ------------------------------------------------------------ serialization
 
-  function serializeOffer(o) {
+  function serializeOffer(o, { withLinks = true } = {}) {
     const price = cents(o.price_cents);
     const fullPrice = cents(o.full_price_cents);
-    return {
+    const offer = {
       id: o.id,
       dealId: o.deal_id,
       store: o.store,
       storeKey: o.store_key,
-      url: o.source_url,
-      buyUrl: buyUrl(o.source_url, o.canonical_url, { amazonTag }),
       price,
       fullPrice,
       discountPct: discount(fullPrice, price),
@@ -44,9 +42,15 @@ export function createRepo(db, { amazonTag = null } = {}) {
       updatedAt: o.updated_at,
       poster: { id: o.submitted_by, handle: o.poster_handle },
     };
+    // Store links are for signed-in members only (Dec 5, 2026: anti-scraping; approved by the user).
+    if (withLinks) {
+      offer.url = o.source_url;
+      offer.buyUrl = buyUrl(o.source_url, o.canonical_url, { amazonTag });
+    }
+    return offer;
   }
 
-  function serializeDeal(row, { full = false, offers = null } = {}) {
+  function serializeDeal(row, { full = false, offers = null, withLinks = true } = {}) {
     const price = cents(row.best_price_cents);
     const fullPrice = cents(row.best_full_price_cents);
     const deal = {
@@ -69,7 +73,7 @@ export function createRepo(db, { amazonTag = null } = {}) {
       poster: { id: row.submitted_by, handle: row.poster_handle },
     };
     if (full) Object.assign(deal, { details: row.details, gtin: row.gtin, mpn: row.mpn, updatedAt: row.updated_at, mergedInto: row.merged_into });
-    if (offers) deal.offers = offers.map(serializeOffer);
+    if (offers) deal.offers = offers.map((o) => serializeOffer(o, { withLinks }));
     return deal;
   }
 
@@ -85,11 +89,13 @@ export function createRepo(db, { amazonTag = null } = {}) {
     );
   }
 
-  async function getDeal(id, { includeRemovedOffers = false } = {}) {
+  async function getDeal(id, { includeRemovedOffers = false, user = null } = {}) {
     const row = await getDealRow(id);
     if (!row) return null;
     const offers = await dealOffers(id, { includeRemoved: includeRemovedOffers || row.status !== 'active' });
-    return serializeDeal(row, { full: true, offers });
+    const deal = serializeDeal(row, { full: true, offers, withLinks: Boolean(user) });
+    if (!user) deal.linksGated = true;
+    return deal;
   }
 
   /** Who already holds this exact product link? Used for "already posted" errors. */
