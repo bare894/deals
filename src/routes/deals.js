@@ -118,7 +118,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     const row = await repo.getDealRow(Number(params.id));
     if (row?.merged_into) return { mergedInto: row.merged_into };
     if (!row || (row.status !== 'active' && !isMod(user))) throw new HttpError(404, 'This deal is no longer available');
-    const deal = await repo.getDeal(row.id, { includeRemovedOffers: isMod(user) });
+    const deal = await repo.getDeal(row.id, { includeRemovedOffers: isMod(user), user });
     deal.myVote = 0;
     deal.bookmarked = false;
     deal.canEdit = Boolean(user && (user.id === row.submitted_by || user.role === 'admin') && row.status === 'active');
@@ -195,7 +195,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     const id = await repo.createDealWithOffer(user.id, deal, link, offer);
     // Deal alerts to app users it matches; in the background so posting stays fast.
     setImmediate(() => push?.notifyNewDeal(id));
-    return { deal: await repo.getDeal(id) };
+    return { deal: await repo.getDeal(id, { user }) };
   });
 
   // Product-level edits belong to the deal's creator (and admins); store listings are edited by their posters.
@@ -228,7 +228,7 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
       }
     });
     if (!isOwner) await repo.logAction(user.id, 'deal', row.id, 'edit details', null);
-    return { deal: await repo.getDeal(row.id) };
+    return { deal: await repo.getDeal(row.id, { user }) };
   });
 
   // ------------------------------------------------------------ voting (§11)
