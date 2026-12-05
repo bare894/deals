@@ -381,7 +381,8 @@ export function createSeo({ db, repo }) {
         })),
     };
     const offerRows = offers
-      .map((o) => `<li>${esc(o.store)}: ${esc(priceText(o))}${o.fullPrice > o.price ? ` (MRP ${esc(inr(o.fullPrice))})` : ''}, <a href="${esc(o.buyUrl)}" rel="nofollow noopener sponsored">view on ${esc(o.store)}</a></li>`)
+      // Store links are members-only; crawlers and signed-out visitors see store and price only.
+      .map((o) => `<li>${esc(o.store)}: ${esc(priceText(o))}${o.fullPrice > o.price ? ` (MRP ${esc(inr(o.fullPrice))})` : ''}${o.buyUrl ? `, <a href="${esc(o.buyUrl)}" rel="nofollow noopener sponsored">view on ${esc(o.store)}</a>` : ''}</li>`)
       .join('');
     return {
       status: 200,
@@ -435,8 +436,19 @@ export function createSeo({ db, repo }) {
       .replace('<main id="app" class="container" tabindex="-1"></main>', `<main id="app" class="container" tabindex="-1">${p.body ? `<div class="ssr">${p.body}</div>` : ''}</main>`);
   }
 
+  // AI training crawlers and known scrapers are not welcome (user decision, Dec 5, 2026).
+  // Googlebot and Bingbot fall through to the `*` group and stay allowed.
+  const AI_SCRAPER_BOTS = [
+    'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-Web', 'anthropic-ai',
+    'CCBot', 'Bytespider', 'Amazonbot', 'Meta-ExternalAgent', 'Meta-ExternalFetcher',
+    'Applebot-Extended', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'cohere-ai',
+    'cohere-training-data-crawler', 'Diffbot', 'Omgilibot', 'Omgili', 'ImagesiftBot',
+    'TimpiBot', 'YouBot', 'Timpibot', 'PetalBot', 'VelenPublicWebCrawler',
+  ];
+
   function robots(base) {
     return [
+      ...AI_SCRAPER_BOTS.flatMap((bot) => [`User-agent: ${bot}`, 'Disallow: /', '']),
       'User-agent: *',
       'Allow: /',
       'Disallow: /api/',
