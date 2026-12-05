@@ -660,10 +660,10 @@ test('Amazon short links are stored as the full link and shown with our tag', as
   await poster.login('poster');
   const r = await poster.post('/api/deals', dealBody('https://amzn.in/d/abc123', { title: 'Glimbo Toaster Short Link', confirmNew: true }));
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  const [offer] = (await client().get(`/api/deals/${r.data.deal.id}`)).data.deal.offers;
+  const [offer] = (await poster.get(`/api/deals/${r.data.deal.id}`)).data.deal.offers;
   assert.equal(offer.url, 'https://www.amazon.in/Glimbo-Toaster/dp/B0SHORT123?tag=poster-21');
   assert.equal(offer.buyUrl, 'https://www.amazon.in/dp/B0SHORT123?tag=test-21');
-  const other = (await client().get('/api/deals?limit=100')).data;
+  const other = (await poster.get('/api/deals?limit=100')).data;
   for (const d of other.items || other.deals || []) for (const o of d.offers || []) if (!/amazon\.in/.test(o.url)) assert.equal(o.buyUrl, o.url);
 });
 
@@ -779,4 +779,35 @@ test('admins approve extra stores (Chess.com by default) and deals can then be p
   assert.equal((await admin.del(`/api/admin/stores/${add.data.id}`)).status, 200);
   await assert.rejects(posting('https://lichess.org/patron'));
   assert.ok((await admin.get('/api/admin/audit')).data.items.some((a) => a.targetType === 'store' && /Lichess/.test(a.targetLabel)));
+});
+
+test('store links are gated to signed-in users; anonymous gets prices only', async () => {
+  const anon = client();
+  const poster = client();
+  await poster.login('poster');
+  const r = await poster.post('/api/deals', dealBody('https://shop.com/p/gated', { title: 'Gated Links Widget' }));
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const id = r.data.deal.id;
+
+  const out = await anon.get(`/api/deals/${id}`);
+  assert.equal(out.status, 200);
+  assert.equal(out.data.deal.linksGated, true);
+  assert.ok(out.data.deal.offers.length);
+  for (const o of out.data.deal.offers) {
+    assert.equal(o.url, undefined, 'anonymous sees no source url');
+    assert.equal(o.buyUrl, undefined, 'anonymous sees no buyUrl');
+    assert.equal(o.price, 19.99, 'prices stay visible');
+    assert.equal(o.store, 'Shop');
+  }
+
+  const inDeal = (await poster.get(`/api/deals/${id}`)).data.deal;
+  assert.equal(inDeal.linksGated, undefined);
+  assert.ok(inDeal.offers.every((o) => o.buyUrl === 'https://shop.com/p/gated' && o.url === 'https://shop.com/p/gated'), 'signed-in user sees links');
+
+  const robots = await anon.raw('GET', '/robots.txt');
+  assert.equal(robots.status, 200);
+  assert.match(robots.data, /User-agent: GPTBot\nDisallow: \//);
+  assert.match(robots.data, /User-agent: ClaudeBot\nDisallow: \//);
+  assert.match(robots.data, /User-agent: \*\nAllow: \//);
+  assert.doesNotMatch(robots.data, /User-agent: Googlebot\nDisallow/);
 });
