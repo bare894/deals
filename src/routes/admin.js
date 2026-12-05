@@ -83,7 +83,7 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
 
   // "review": users said expired, a moderator checks the price and decides (POST /api/deals/:id/expired).
   // "expired": everything already expired, whether by votes, a moderator or the poster.
-  route('GET', '/api/admin/expiry', MOD, async ({ query }) => {
+  route('GET', '/api/admin/expiry', MOD, async ({ query, user }) => {
     const expired = query.get('status') === 'expired';
     const rows = await db.all(
       `${repo.DEAL_SELECT}
@@ -92,7 +92,7 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
     );
     const items = [];
     for (const r of rows) {
-      const deal = await repo.getDeal(r.id);
+      const deal = await repo.getDeal(r.id, { user });
       const { n, last_at: lastAt } = await db.get("SELECT COUNT(*) AS n, MAX(created_at) AS last_at FROM votes WHERE deal_id = ? AND reason = 'expired'", r.id);
       const by = r.expired_by ? await db.get('SELECT handle FROM users WHERE id = ?', r.expired_by) : null;
       items.push({ ...deal, expiredVotes: Number(n), lastVoteAt: lastAt, expiredAt: r.expired_at, expiredBy: by?.handle || null, expiredByPoster: r.expired_by === r.submitted_by });
@@ -476,4 +476,4 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
     }
     return { scope: mine ? 'own' : 'all', page, hasMore: rows.length > 50, items };
   });
-}
+                   }
