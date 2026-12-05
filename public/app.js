@@ -267,9 +267,12 @@ function storeList(d, removed) {
           <div class="small muted">Added by @${o.poster.handle}
             ${state.user && !removed && state.user.id !== o.poster.id ? html` · <button class="linkish" data-action="report" data-type="offer" data-id="${o.id}">Report price</button>` : ''}</div>
         </div>
-        <a class="btn ${i === 0 ? 'btn-primary' : ''}" href="${o.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${o.store}">Get deal ↗</a>
+        ${o.buyUrl
+          ? html`<a class="btn ${i === 0 ? 'btn-primary' : ''}" href="${o.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${o.store}">Get deal ↗</a>`
+          : html`<a class="btn ${i === 0 ? 'btn-primary' : ''}" href="/login?next=${encodeURIComponent(location.pathname)}" data-nav>Sign in ↗</a>`}
       </li>`,
     )}</ul>
+    ${d.linksGated ? html`<p class="small muted">Store links are for members: sign in to open them. Prices are always visible.</p>` : ''}
   </section>`;
 }
 
@@ -1129,7 +1132,9 @@ async function detailPage({ params, alive }) {
           </div>
           <div class="actions">
             ${voteWidget(d, { large: true })}
-            ${best ? html`<a class="btn btn-primary btn-lg" href="${best.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${best.store}">Get deal on ${best.store} ↗</a>` : ''}
+            ${best ? (best.buyUrl
+              ? html`<a class="btn btn-primary btn-lg" href="${best.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${best.store}">Get deal on ${best.store} ↗</a>`
+              : html`<a class="btn btn-primary btn-lg" href="/login?next=${encodeURIComponent(location.pathname)}" data-nav>Sign in to get the deal ↗</a>`) : ''}
           </div>
           <div class="actions" style="margin-top:0">
             ${removed ? '' : html`<button class="btn ${d.bookmarked ? 'on' : ''}" data-action="bookmark" data-id="${d.id}" aria-pressed="${d.bookmarked}">♡ <span class="lbl">${d.bookmarked ? 'Saved' : 'Save'}</span></button>`}
