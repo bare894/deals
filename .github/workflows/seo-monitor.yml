@@ -1,9 +1,8 @@
 name: SEO monitor
+# Scheduling moved into the Railway app (src/monitor-cron.js, 7 Dec 2026): GitHub's
+# cron fired 7+ hours late for days and skipped the weekly crawl. This workflow is now
+# a manual backup only: Actions > SEO monitor > Run workflow (job: crawl, ga4 or gsc).
 on:
-  schedule:
-    - cron: '2 0 * * *'     # 05:32 IST daily: GA4
-    - cron: '11 0 * * *'    # 05:41 IST daily: Search Console
-    - cron: '7 23 * * 0'    # 04:37 IST Monday: crawl
   workflow_dispatch:
     inputs:
       job:
