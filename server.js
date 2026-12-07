@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, ensureCategories } from './src/db.js';
 import { createApp } from './src/app.js';
+import { startMonitorCron } from './src/monitor-cron.js';
 import { seed } from './src/seed.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,9 @@ const app = createApp({
 const server = http.createServer(app).listen(port, () => {
   console.log(`ShareDeals running at http://localhost:${port} (database: ${db.kind})`);
 });
+
+// SEO monitor jobs on an IST schedule (scripts/seo-monitor.mjs); only when SEO_MONITOR_CRON=1.
+startMonitorCron();
 
 // Railway sends SIGTERM on redeploy: finish in-flight requests, then close the pool.
 for (const sig of ['SIGTERM', 'SIGINT']) {
