@@ -41,6 +41,7 @@ before(async () => {
     amazonTag: 'test-21',
     mailer: { configured: true, send: async (m) => void sentMail.push(m) },
     signupNotifyEmail: 'owner@t.test',
+    priceDropDelayMs: 10,
     scraper: async () => ({ ok: true, reason: null, fields: { title: 'Scraped Title', imageUrl: 'https://cdn.x.com/i.jpg', price: 10, fullPrice: 20, store: 'Shop' } }),
   });
   server = http.createServer(app);
@@ -810,4 +811,73 @@ test('store links are gated to signed-in users; anonymous gets prices only', asy
   assert.match(robots.data, /User-agent: ClaudeBot\nDisallow: \//);
   assert.match(robots.data, /User-agent: \*\nAllow: \//);
   assert.doesNotMatch(robots.data, /User-agent: Googlebot\nDisallow/);
+});
+
+test('outbound /r/ links: signed-in click is logged and redirected, anonymous goes to login', async () => {
+  const poster = client();
+  await poster.login('poster');
+  const r = await poster.post('/api/deals', dealBody('https://shop.com/p/outbound'));
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const dealId = r.data.deal.id;
+  const offerId = (await poster.get(`/api/deals/${dealId}`)).data.deal.offers[0].id;
+
+  // Anonymous: sent to sign in (and back to the link after), nothing logged.
+  const anonRes = await fetch(`${base}/r/${dealId}/${offerId}`, { redirect: 'manual' });
+  assert.equal(anonRes.status, 302);
+  assert.equal(anonRes.headers.get('location'), `/login?next=${encodeURIComponent(`/r/${dealId}/${offerId}`)}`);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS n FROM outbound_clicks WHERE deal_id = ?', dealId)).n), 0);
+
+  // Signed in: redirect to the store link, click logged with deal, offer, store and user.
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ login: 'voter', password: 'password123' }),
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const res = await fetch(`${base}/r/${dealId}/${offerId}`, { redirect: 'manual', headers: { cookie } });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), 'https://shop.com/p/outbound');
+  const logged = await db.get('SELECT * FROM outbound_clicks WHERE deal_id = ?', dealId);
+  assert.equal(logged.offer_id, offerId);
+  assert.equal(logged.store, 'Shop');
+  const voter = await db.get("SELECT id FROM users WHERE handle = 'voter'");
+  assert.equal(logged.user_id, voter.id);
+
+  // A stale or edited link goes back to the deal page rather than nowhere.
+  const stale = await fetch(`${base}/r/${dealId}/999999`, { redirect: 'manual', headers: { cookie } });
+  assert.equal(stale.status, 302);
+  assert.equal(stale.headers.get('location'), `/deals/${dealId}`);
+});
+
+test('price-drop email goes to members who saved the deal, at most once per 72h', async () => {
+  const poster = client();
+  await poster.login('poster');
+  const saver = client();
+  await saver.login('voter');
+  const r = await poster.post('/api/deals', dealBody('https://shop.com/p/drop', { price: '100', fullPrice: '150' }));
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const dealId = r.data.deal.id;
+  assert.equal((await saver.put(`/api/deals/${dealId}/bookmark`)).status, 200);
+
+  const before = sentMail.length;
+  const dropMail = () => sentMail.slice(before).filter((m) => m.subject.startsWith('Price drop:'));
+
+  // The poster lowers the price on their own listing: one email to the saver.
+  const edit = await poster.patch(`/api/deals/${dealId}`, { title: 'Test Deal Widget', categoryId: 1, price: '80', fullPrice: '150', store: 'Shop', details: 'Use code X' });
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(dropMail().length, 1, JSON.stringify(sentMail.slice(before).map((m) => m.subject)));
+  assert.equal(dropMail()[0].to, 'voter@t.test');
+  assert.match(dropMail()[0].text, /₹80 \(was ₹100, 20% lower\)/);
+  assert.match(dropMail()[0].text, new RegExp(`/deals/${dealId}`));
+
+  // A second drop inside 72 hours sends nothing more.
+  await poster.patch(`/api/deals/${dealId}`, { title: 'Test Deal Widget', categoryId: 1, price: '70', fullPrice: '150', store: 'Shop', details: 'Use code X' });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(dropMail().length, 1);
+
+  // A price rise triggers no mail.
+  await poster.patch(`/api/deals/${dealId}`, { title: 'Test Deal Widget', categoryId: 1, price: '90', fullPrice: '150', store: 'Shop', details: 'Use code X' });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(dropMail().length, 1);
 });
