@@ -13,7 +13,7 @@ const LATEST_MAX_AGE_MS = 14 * 24 * 3_600_000;
 
 const SIMILAR_STOPWORDS = new Set(['the', 'and', 'with', 'for', 'new', 'all', 'pack', 'set', 'combo', 'men', 'women', 'black', 'white', 'blue', 'size']);
 
-export function createRepo(db, { amazonTag = null } = {}) {
+export function createRepo(db, { amazonTag = null, onPriceDrop = null } = {}) {
   const DEAL_SELECT = `
     SELECT d.*, c.name AS category_name, c.slug AS category_slug, u.handle AS poster_handle,
            (SELECT COUNT(*) FROM comments cm WHERE cm.deal_id = d.id AND cm.status = 'visible') AS comment_count
@@ -326,6 +326,8 @@ export function createRepo(db, { amazonTag = null } = {}) {
 
   /** Recompute the cached cheapest-offer fields on a deal after any offer change. */
   async function refreshDealPricing(dealId) {
+    // Read the old best price first: a drop below it is what price-drop emails go out for.
+    const before = onPriceDrop ? await db.get('SELECT best_price_cents FROM deals WHERE id = ?', dealId) : null;
     const offers = await db.all(
       "SELECT price_cents, full_price_cents, store FROM offers WHERE deal_id = ? AND status = 'active' ORDER BY price_cents ASC, created_at ASC",
       dealId,
@@ -340,6 +342,11 @@ export function createRepo(db, { amazonTag = null } = {}) {
       'UPDATE deals SET best_price_cents = ?, best_full_price_cents = ?, best_store = ?, offer_count = ? WHERE id = ?',
       best?.price_cents ?? null, mrp, best?.store ?? null, offers.length, dealId,
     );
+    // Fire-and-forget (not awaited): the notifier waits for this transaction to commit and
+    // re-checks the saved price before mailing anyone.
+    if (onPriceDrop && before?.best_price_cents != null && best && best.price_cents < before.best_price_cents) {
+      onPriceDrop({ dealId, oldPrice: before.best_price_cents });
+    }
   }
 
   async function insertOffer(dealId, userId, link, f) {
