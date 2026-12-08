@@ -22,6 +22,8 @@ import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
+import { createOutbound } from './outbound.js';
+import { createPriceDropNotifier } from './price-drop.js';
 import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource, vijaySalesSource } from './crawler.js';
 
 export { HttpError };
@@ -84,6 +86,8 @@ export function createApp({
   indexNow: indexNowEnabled = process.env.NODE_ENV === 'production',
   mailer = mailerFromEnv(),
   signupNotifyEmail = process.env.SIGNUP_NOTIFY_EMAIL,
+  // Price-drop emails wait this long after a price change before mailing (tests shrink it).
+  priceDropDelayMs = 2_000,
   pushEnv = process.env,
   pushFetch,
   // The live site sends pages requested on any other address (the *.up.railway.app domain, bare
@@ -97,7 +101,9 @@ export function createApp({
   crawlerConfig = crawlerConfigFromEnv(),
 }) {
   const { route, match } = createRouter();
-  const repo = createRepo(db, { amazonTag });
+  const priceDrop = createPriceDropNotifier({ db, mailer, baseUrl: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), delayMs: priceDropDelayMs });
+  const repo = createRepo(db, { amazonTag, onPriceDrop: priceDrop });
+  const outbound = createOutbound({ db, amazonTag });
   const rateLimit = makeRateLimiter(RATE_LIMITS, rateLimits);
   const notifySignup = signupNotifier({ mailer, to: signupNotifyEmail });
   const oauth = createOAuth({ db, config: oauthConfig, secureCookies, baseUrl: (req) => baseUrl(req), rateLimit, fetchImpl: oauthFetch, onSignup: notifySignup });
@@ -279,6 +285,8 @@ export function createApp({
       if (pathname.startsWith('/api/')) return await handleApi(req, res, url);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
       if (pathname.startsWith('/auth/') && (await oauth.handle(req, res, url, send))) return;
+      // Member-only outbound links: log the click, then redirect to the store.
+      if (pathname.startsWith('/r/')) return outbound(req, res, url, send);
 
       // Android App Links: lets the app open sharedeals.in/deals/… links. ANDROID_CERT_SHA256 lists
       // the SHA-256 fingerprints of the app's signing certificates (Play Console → App integrity).
