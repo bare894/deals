@@ -881,3 +881,20 @@ test('price-drop email goes to members who saved the deal, at most once per 72h'
   await new Promise((done) => setTimeout(done, 400));
   assert.equal(dropMail().length, 1);
 });
+
+test('crawler user agents get the same page without the analytics script', async () => {
+  // JS-rendering crawlers (Googlebot's renderer runs scripts) must not fire GA4 events.
+  const googlebot = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+  const chrome = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+
+  const botRes = await fetch(`${base}/deals`, { headers: { 'user-agent': googlebot } });
+  const botHtml = await botRes.text();
+  assert.equal(botRes.status, 200);
+  assert.ok(!botHtml.includes('/analytics.js'), 'bot HTML carries no analytics script');
+  assert.ok(botHtml.includes('ShareDeals'), 'bot still gets the full page (no cloaking)');
+
+  const userRes = await fetch(`${base}/deals`, { headers: { 'user-agent': chrome } });
+  const userHtml = await userRes.text();
+  assert.equal(userRes.status, 200);
+  assert.ok(userHtml.includes('/analytics.js'), 'normal visitors keep analytics');
+});
