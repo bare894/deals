@@ -15,6 +15,11 @@
     if (arguments[0] === 'event' && INTERNAL.test(location.pathname)) return;
     window.dataLayer.push(arguments);
   };
+  // Bot backstop: the server strips this script for known crawlers (see src/bots.js), but a bot
+  // that still ends up loading it sends nothing. Keep the regex in sync with src/bots.js.
+  const BOT_UA =
+    /bot|crawler|spider|crawling|slurp|facebookexternalhit|whatsapp|telegram|discord|linkedinbot|pinterest|headless|phantom|lighthouse|pagespeed|pingdom|uptimerobot|ahrefs|semrush|mj12|dotbot|bytespider|ccbot|omgili|imagesift|petalbot|youbot|diffbot|cohere|duckduckbot|baidu|yandex|sogou|exabot|ia_archiver|screaming frog|sitebulb|embedly/i;
+  if (BOT_UA.test(navigator.userAgent)) return;
   if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return;
   const s = document.createElement('script');
   s.async = true;
