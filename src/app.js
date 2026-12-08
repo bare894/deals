@@ -22,6 +22,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
+import { isBot } from './bots.js';
 import { createOutbound } from './outbound.js';
 import { createPriceDropNotifier } from './price-drop.js';
 import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource, vijaySalesSource } from './crawler.js';
@@ -332,8 +333,12 @@ export function createApp({
         '</body>',
         () => `<script type="application/json" id="boot-data">${JSON.stringify(boot).replace(/</g, '\\u003c')}</script>\n  </body>`,
       );
+      // Bots get the same page minus the analytics script: JS-rendering crawlers (Googlebot's
+      // renderer runs our scripts) would otherwise fire GA4 events and pollute the numbers.
+      // Content is identical, so this is not cloaking, and robots.txt still welcomes crawlers.
+      const html = isBot(req) ? page.replace(/\s*<script src="\/analytics\.js" defer><\/script>/, '') : page;
       // Personal (signed-in) data is embedded, so shared caches must not keep it.
-      return send(res, p.status, page, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-cache' });
+      return send(res, p.status, html, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-cache' });
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { error: err.message, ...err.extra });
       // Malformed or out-of-range ids in the URL (Postgres: invalid_text_representation, numeric_value_out_of_range).
