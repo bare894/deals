@@ -452,6 +452,7 @@ export function createSeo({ db, repo }) {
       'User-agent: *',
       'Allow: /',
       'Disallow: /api/',
+      'Disallow: /r/',
       'Disallow: /admin',
       'Disallow: /account',
       'Disallow: /submit',
