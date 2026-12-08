@@ -72,7 +72,8 @@ test('meta lists configured providers', async () => {
 test('Google sign-in creates an account, then signs back into the same one', async () => {
   profiles = { google: { sub: 'g-1', email: 'Priya.Sharma@gmail.com', email_verified: true, name: 'Priya Sharma' } };
   const first = await signIn('google');
-  assert.equal(first.location, '/saved');
+  // New accounts land with ?new_user=<provider> so the app fires the GA4 sign_up event once.
+  assert.equal(first.location, '/saved?new_user=google');
   const user = await me(first.cookie);
   assert.equal(user.handle, 'priya_sharma');
 
