@@ -268,7 +268,7 @@ function storeList(d, removed) {
             ${state.user && !removed && state.user.id !== o.poster.id ? html` · <button class="linkish" data-action="report" data-type="offer" data-id="${o.id}">Report price</button>` : ''}</div>
         </div>
         ${o.buyUrl
-          ? html`<a class="btn ${i === 0 ? 'btn-primary' : ''}" href="${o.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${o.store}">Get deal ↗</a>`
+          ? html`<a class="btn ${i === 0 ? 'btn-primary' : ''}" href="/r/${d.id}/${o.id}" target="_blank" rel="noopener noreferrer" data-track="get_deal" data-deal-id="${d.id}" data-store="${o.store}">Get deal ↗</a>`
           : html`<a class="btn ${i === 0 ? 'btn-primary' : ''}" href="/login?next=${encodeURIComponent(location.pathname)}" data-nav>Sign in ↗</a>`}
       </li>`,
     )}</ul>
@@ -570,7 +570,7 @@ function renderChrome() {
         u
           ? html`<span class="user-chip"><a href="/account" class="avatar" title="Your account (@${u.handle})" aria-label="Your account">${u.handle[0]}</a>
               <button class="linkish hide-sm" data-action="logout">Sign out</button></span>`
-          : html`<a href="/login" data-nav="/login">Sign in</a>`
+          : html`<a href="/register" data-nav="/register">Join free</a><a href="/login" data-nav="/login">Sign in</a>`
       }
     </nav>
   </div>`);
@@ -584,6 +584,7 @@ function renderChrome() {
   $('#search-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const val = new FormData(e.target).get('q').trim();
+    if (val) track('search', { search_term: val });
     navigate(val ? `/deals?q=${encodeURIComponent(val)}` : '/deals');
   });
   markActiveNav();
@@ -871,6 +872,14 @@ async function renderRoute() {
   pageCleanup = null;
   const seq = ++routeSeq;
   const url = new URL(location.href);
+  // Google/Facebook sign-ups land with ?new_user=<provider> (src/oauth.js): count the sign-up
+  // once, then strip the param so reloads and shared links don't recount it.
+  const newUser = url.searchParams.get('new_user');
+  if (newUser) {
+    url.searchParams.delete('new_user');
+    history.replaceState({}, '', url.pathname + url.search + url.hash);
+    track('sign_up', { method: newUser });
+  }
   markActiveNav();
   // The side Feedback tab says which page the feedback came from (shown in Admin → Feedback).
   const fbTab = $('#feedback-tab');
@@ -950,6 +959,12 @@ async function homePage({ alive }) {
         <a class="chip active" href="/deals">All</a>
         ${state.categories.map((c) => html`<a class="chip" href="/c/${c.slug}">${c.name}</a>`)}
       </nav>
+      ${!state.user ? html`<section class="section"><div class="panel" style="margin:0">
+        <h2 style="font-size:17px;margin-top:0">Join ShareDeals free</h2>
+        <p class="muted small">Vote on deals, save favourites with price-drop emails, and post your own finds.</p>
+        ${socialAuth(new URLSearchParams(), 'Sign up')}
+        <p class="muted small" style="text-align:center;margin-bottom:0">or <a href="/register">join with email</a></p>
+      </div></section>` : ''}
       <div class="home-layout">
         <div class="home-main">
           ${showForYou ? html`<div class="foryou">${section('For You', fySub, data.forYou, null)}</div>` : ''}
@@ -1052,6 +1067,7 @@ async function listingsPage({ query, alive, categorySlug = '', storeSlug = '' })
       .catch(() => {});
   }
   $('#alert-from-search')?.addEventListener('click', () => createAlert(q));
+  for (const chip of $$('.chips a.chip')) chip.addEventListener('click', () => track('category_filter', { category: chip.textContent.trim() }));
   const feed = $('#feed');
   const moreBox = $('#load-more');
   // /deals?page=N (the crawlable pages, 60 deals each): start the feed at that offset, 20 per request.
@@ -1132,8 +1148,9 @@ async function detailPage({ params, alive }) {
           </div>
           <div class="actions">
             ${voteWidget(d, { large: true })}
+            ${!state.user ? html`<a class="small" style="align-self:center" href="/register?next=${encodeURIComponent(location.pathname)}">Join free to vote</a>` : ''}
             ${best ? (best.buyUrl
-              ? html`<a class="btn btn-primary btn-lg" href="${best.buyUrl}" target="_blank" rel="noopener noreferrer nofollow sponsored ugc" data-track="get_deal" data-deal-id="${d.id}" data-store="${best.store}">Get deal on ${best.store} ↗</a>`
+              ? html`<a class="btn btn-primary btn-lg" href="/r/${d.id}/${best.id}" target="_blank" rel="noopener noreferrer" data-track="get_deal" data-deal-id="${d.id}" data-store="${best.store}">Get deal on ${best.store} ↗</a>`
               : html`<a class="btn btn-primary btn-lg" href="/login?next=${encodeURIComponent(location.pathname)}" data-nav>Sign in to get the deal ↗</a>`) : ''}
           </div>
           <div class="actions" style="margin-top:0">
@@ -1145,6 +1162,12 @@ async function detailPage({ params, alive }) {
             ${isMod() ? html`<a class="btn" href="/admin/deals?q=${encodeURIComponent(d.title.slice(0, 40))}">Moderate</a>` : ''}
           </div>
           ${storeList(d, removed)}
+          ${!state.user && !removed ? html`<div class="panel" style="margin:16px 0">
+            <h2 style="font-size:17px;margin-top:0">Join ShareDeals free</h2>
+            <p class="muted small">Members get store links, votes, saved deals with price-drop emails, and can post their own finds.</p>
+            ${socialAuth(new URLSearchParams({ next: location.pathname }), 'Sign up')}
+            <p class="muted small" style="text-align:center;margin-bottom:0">or <a href="/register?next=${encodeURIComponent(location.pathname)}">join with email</a></p>
+          </div>` : ''}
           ${d.posterBlocked
             ? html`<p class="notice">You've blocked @${d.poster.handle}, so their other deals and comments are hidden. <button class="linkish" data-action="unblock" data-user-id="${d.poster.id}" data-handle="${d.poster.handle}">Unblock</button></p>`
             : ''}
@@ -1328,6 +1351,7 @@ function linkFromSharedText(text = '') {
 
 async function submitPage({ query, alive }) {
   if (!state.user) return goLogin();
+  track('post_deal_start');
   // ?shared=… comes from Android's share sheet (MainActivity.fromShare), ?url=… from the extension.
   const shared = query.get('shared');
   const initialUrl = query.get('url') || (shared ? linkFromSharedText(shared) : '');
@@ -1681,6 +1705,7 @@ async function loginPage({ query }) {
   setPage(
     'Sign in',
     html`<div class="panel narrow"><h1 style="margin-top:0">Sign in</h1>
+      ${nextUrl(query).startsWith('/submit') ? html`<p class="notice info">Create a free account to post your deal: sign in below, or <a href="/register?next=${encodeURIComponent(nextUrl(query))}">join free</a>.</p>` : ''}
       ${socialAuth(query, 'Continue')}
       <form id="login-form">
         <div class="form-error" hidden></div>
@@ -2076,6 +2101,7 @@ function authForm(sel, endpoint, query) {
       const { user } = await api(endpoint, { method: 'POST', body: Object.fromEntries(new FormData(form)) });
       state.user = user;
       renderChrome();
+      if (user.role !== 'user') window.gtag?.('set', { traffic_type: 'internal' });
       track(endpoint.endsWith('/register') ? 'sign_up' : 'login', { method: 'email' });
       setupDealAlerts();
       toast(`Welcome, @${user.handle}!`);
@@ -2584,6 +2610,9 @@ async function adminAudit({ shell, query, alive }) {
     state.oauth = meta.oauth || [];
     state.stores = meta.stores || [];
     state.demo = meta.demo;
+    // Staff traffic is marked so GA4 can filter it out of the numbers (the filter itself is
+    // defined in the GA4 console).
+    if (state.user && state.user.role !== 'user') window.gtag?.('set', { traffic_type: 'internal' });
     state.pushEnabled = !!meta.pushEnabled;
   } catch {
     /* render signed-out */
