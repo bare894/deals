@@ -112,6 +112,9 @@ export function createOAuth({ db, config, secureCookies, baseUrl, rateLimit, fet
       return row;
     });
     onSignup({ email: user.email, handle: user.handle, method: { google: 'Google', facebook: 'Facebook' }[provider] || provider });
+    // Marks a brand-new account so the callback can land it with ?new_user=<provider> and the
+    // app counts the sign-up (GA4). Never stored; only read on this response path.
+    user.newUser = true;
     return user;
   }
 
@@ -192,7 +195,10 @@ export function createOAuth({ db, config, secureCookies, baseUrl, rateLimit, fet
         return toApp(res, send, { code }, [clear]);
       }
       const { token, maxAge } = await createSession(db, user.id);
-      return send(res, 302, '', { location: next, 'set-cookie': [clear, sessionCookie(token, maxAge, secureCookies)] });
+      // New accounts land with ?new_user=<provider>; the web app fires the sign_up event once
+      // and strips the param. The Android hand-off above doesn't carry it (no app-side handler).
+      const target = user.newUser ? `${next}${next.includes('?') ? '&' : '?'}new_user=${provider}` : next;
+      return send(res, 302, '', { location: target, 'set-cookie': [clear, sessionCookie(token, maxAge, secureCookies)] });
     } catch (err) {
       if (err instanceof HttpError) return fail(err.status === 429 ? 'rate_limited' : err.message, [clear]);
       console.error(`[oauth:${provider}]`, err.message);
