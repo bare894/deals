@@ -23,6 +23,15 @@ async function isUp(base) {
 }
 
 const SESSION_COOKIE = 'sid';
+const VERSION = chrome.runtime.getManifest().version;
+
+function hostOf(base) {
+  try {
+    return new URL(base).host;
+  } catch {
+    return String(base);
+  }
+}
 
 /**
  * The site's session token, read from Chrome's cookie jar. A fetch started by the service worker
@@ -65,6 +74,14 @@ async function siteBase() {
     if (alt !== base && (await isUp(alt)) && (await sessionToken(alt))) return alt;
   }
   return base;
+}
+
+/** Every address worth trying, the preferred one first: a stale session on one must not block the other. */
+async function baseCandidates() {
+  const first = await siteBase();
+  const out = [first];
+  for (const alt of SITES) if (alt !== first && (await isUp(alt))) out.push(alt);
+  return out;
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
@@ -124,7 +141,7 @@ async function api(base, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
+  if (!res.ok) throw Object.assign(new Error(data.error ? `${data.error} (${res.status})` : `Request failed (${res.status})`), { status: res.status, data });
   return data;
 }
 
@@ -145,14 +162,30 @@ chrome.notifications.onClicked.addListener((id) => {
  * thumbnail filling any gaps. Same product already on ShareDeals: the link is added to that deal.
  */
 async function quickPost({ url, card, html }) {
-  const base = await siteBase();
-  let pre;
-  try {
-    pre = await api(base, '/api/deals/prefill', { url, html });
-  } catch (err) {
+  // Try the preferred address first, then the others: being signed in on one of them is enough.
+  let base = null;
+  let pre = null;
+  let last = null;
+  for (const candidate of await baseCandidates()) {
+    try {
+      pre = await api(candidate, '/api/deals/prefill', { url, html });
+      base = candidate;
+      break;
+    } catch (err) {
+      last = { base: candidate, err };
+      if (err.status !== 401) break;
+    }
+  }
+  if (!pre) {
+    const { err } = last;
     if (err.status === 401) {
-      chrome.tabs.create({ url: `${base}/login` });
-      return { ok: false, message: 'Sign in to ShareDeals, then try again.' };
+      // Say which build and which address failed, so a repeat names its own cause, and open the
+      // normal posting page (it uses the site's own session, which always works) instead of leaving
+      // the user with nothing.
+      const token = await sessionToken(last.base);
+      console.warn('ShareDeals: prefill was refused', { version: VERSION, base: last.base, hadSessionCookie: Boolean(token), error: err.message });
+      chrome.windows.create({ ...POPUP, url: `${last.base}/submit?url=${encodeURIComponent(url)}&via=extension` });
+      return { ok: false, message: `Sign in to ShareDeals, then try again. (v${VERSION}, ${hostOf(last.base)}, ${token ? 'session sent but refused' : 'no session cookie'}) Opened the posting page instead.` };
     }
     if (err.data?.duplicate) return { ok: false, message: `Already posted: ${err.data.duplicate.title}` };
     throw err;
