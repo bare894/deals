@@ -1,5 +1,6 @@
 // Empty = automatic: www.sharedeals.in, falling back to the Railway address (see background.js).
 const input = document.getElementById('base');
+document.getElementById('version').textContent = `Extension version ${chrome.runtime.getManifest().version}`;
 chrome.storage.sync.get('baseUrl').then(({ baseUrl }) => {
   input.value = baseUrl || '';
 });
