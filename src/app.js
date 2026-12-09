@@ -229,6 +229,14 @@ export function createApp({
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Content-Type must be application/json');
   }
 
+  // The browser extension sends the session token in a header: Chrome does not reliably attach the
+  // site's SameSite cookie to a request started from an extension service worker. It is the same
+  // token in the same sessions table, so this opens no new way in.
+  function bearerToken(req) {
+    const m = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(String(req.headers.authorization || ''));
+    return m ? m[1] : null;
+  }
+
   /**
    * The API answers the first screen needs, embedded in the page so the app can render without
    * waiting on more round trips: site meta everywhere, plus the home feed on the home page.
@@ -255,7 +263,7 @@ export function createApp({
     const mutating = method !== 'GET' && method !== 'HEAD';
     if (mutating) checkCsrf(req);
 
-    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE] || bearerToken(req);
     const user = await userForToken(db, token);
     if (r.opts.auth && !user) throw new HttpError(401, 'Please sign in to continue');
     if (r.opts.role && ROLE_RANK[user.role] < ROLE_RANK[r.opts.role]) throw new HttpError(403, 'You do not have permission to do that');
