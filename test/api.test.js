@@ -898,3 +898,25 @@ test('crawler user agents get the same page without the analytics script', async
   assert.equal(userRes.status, 200);
   assert.ok(userHtml.includes('/analytics.js'), 'normal visitors keep analytics');
 });
+
+test('the browser extension can use the session token in a header instead of the cookie', async () => {
+  // Chrome does not reliably attach the site's SameSite cookie to a request started from an
+  // extension service worker, so the extension sends the same session token as a bearer header.
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ login: 'voter', password: 'password123' }),
+  });
+  assert.equal(login.status, 200);
+  const sid = /sid=([^;]+)/.exec(login.headers.get('set-cookie') || '')?.[1];
+  assert.ok(sid, 'login sets a session cookie');
+
+  const withHeader = await fetch(`${base}/api/blocks`, { headers: { authorization: `Bearer ${sid}` } });
+  assert.equal(withHeader.status, 200, 'the bearer token is accepted in place of the cookie');
+
+  const noAuth = await fetch(`${base}/api/blocks`);
+  assert.equal(noAuth.status, 401, 'no cookie and no header is still signed out');
+
+  const badToken = await fetch(`${base}/api/blocks`, { headers: { authorization: 'Bearer notARealSessionTokenValue' } });
+  assert.equal(badToken.status, 401, 'a made-up token is still signed out');
+});
