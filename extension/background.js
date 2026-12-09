@@ -22,8 +22,23 @@ async function isUp(base) {
   }
 }
 
+const SESSION_COOKIE = 'sid';
+
+/**
+ * The site's session token, read from Chrome's cookie jar. A fetch started by the service worker
+ * cannot rely on the site's SameSite cookie being attached, so the token is sent in a header
+ * instead (the server accepts it in place of the cookie).
+ */
+async function sessionToken(base) {
+  try {
+    return (await chrome.cookies.get({ url: `${base}/`, name: SESSION_COOKIE }))?.value || null;
+  } catch {
+    return null;
+  }
+}
+
 /** The site to post to: the one set on the Options page, else the first healthy one (remembered for 10 minutes). */
-async function siteBase() {
+async function healthyBase() {
   const { baseUrl } = await chrome.storage.sync.get('baseUrl');
   const saved = (baseUrl || '').replace(/\/$/, '');
   // A saved sharedeals.in address (from older versions) means "the real site": use the automatic choice.
@@ -37,6 +52,19 @@ async function siteBase() {
     }
   }
   return SITES[SITES.length - 1]; // all down: open the last one so the user at least sees what's wrong
+}
+
+/**
+ * The site to post to, preferring one this browser is actually signed in on: a saved address (or a
+ * remembered pick) can point at an address with no session, which looks exactly like being logged out.
+ */
+async function siteBase() {
+  const base = await healthyBase();
+  if (await sessionToken(base)) return base;
+  for (const alt of SITES) {
+    if (alt !== base && (await isUp(alt)) && (await sessionToken(alt))) return alt;
+  }
+  return base;
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
@@ -86,10 +114,13 @@ function handOver(tabId, snapshot) {
 const STORE_NAMES = { 'amazon.in': 'Amazon', 'flipkart.com': 'Flipkart', 'myntra.com': 'Myntra' };
 
 async function api(base, path, body) {
+  const headers = body ? { 'content-type': 'application/json' } : {};
+  const token = await sessionToken(base);
+  if (token) headers.authorization = `Bearer ${token}`;
   const res = await fetch(`${base}${path}`, {
     method: body ? 'POST' : 'GET',
     credentials: 'include',
-    headers: body ? { 'content-type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
