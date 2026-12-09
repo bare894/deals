@@ -151,6 +151,9 @@ export function createApp({
       }
       all.vary = 'Accept-Encoding';
     }
+    // Say how long the body is. Chunked replies with no length make buffering proxies and CDNs wait
+    // for the stream to end before they forward anything, which shows up as a gateway timeout.
+    if (out != null && !all['content-length']) all['content-length'] = Buffer.byteLength(out);
     res.writeHead(status, all);
     res.end(res.req?.method === 'HEAD' ? undefined : out);
   }
