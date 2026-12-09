@@ -154,10 +154,11 @@ npm run make-admin -- --email you@example.com --handle yourname [--password '…
   - **Going live:** the Google consent screen must be set to "In production", and the Facebook app must be **Live**, with a privacy-policy URL and a data-deletion URL.
 - **Rate limits** live in memory, per process. They're keyed by user, or by IP for sign-in and registration. With more than one replica, each replica counts separately.
 
-## 9. Browser extension (`extension/`, v1.2.0)
+## 9. Browser extension (`extension/`, v1.3.0)
 
 - **Install:** `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`.
-- **Which site:** with nothing set on the Options page, the extension checks `/api/health` on `https://www.sharedeals.in`, then `https://deals-production-1ecf.up.railway.app`, uses the first healthy one, and remembers it for 10 minutes. A saved sharedeals.in address also means automatic. Any other saved address, such as `http://localhost:3000`, is always used as-is.
+- **Signing in:** one-click posting (the button on store thumbnails) calls the API from the extension's service worker. Chrome does not reliably attach the site's `sid` cookie to a request started there, so the extension reads the cookie with `chrome.cookies` (hence the `cookies` permission) and sends it as `Authorization: Bearer <sid>`. `src/app.js` accepts that header in place of the cookie, using the same sessions table. Without it the extension got a 401 and reported "Sign in to ShareDeals" while the user was signed in. Adding the permission means an existing install must be reloaded and re-enabled on `chrome://extensions`.
+- **Which site:** with nothing set on the Options page, the extension checks `/api/health` on `https://www.sharedeals.in`, then `https://deals-production-1ecf.up.railway.app`, uses the first healthy one, and remembers it for 10 minutes. A saved sharedeals.in address also means automatic. Any other saved address, such as `http://localhost:3000`, is always used as-is. If the chosen address has no session cookie but another known one does, the extension posts to the one that does (a saved Railway address used to look exactly like being signed out).
 - **Flow:** the toolbar click opens a popup at `/submit?url=<tab>&via=extension`.
   - The popup *is* the website, so it uses the normal session. If you're signed out, the sign-in page appears and then returns with the link kept.
   - Duplicate checks, review and edit all work as on the site. Nothing posts until the user confirms.
