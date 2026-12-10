@@ -246,7 +246,15 @@ export function createApp({
    * Anything that fails is simply left out; the app then fetches it as usual.
    */
   async function bootData(req, pathname) {
-    const paths = ['/api/meta', ...(pathname === '/' ? ['/api/home'] : [])];
+    // A deal page needs its deal and its comments before it can draw anything. Embedding both means
+    // the first render never waits on (or fails with) a second request: a crawler or a slow network
+    // used to get the app's error screen over an otherwise complete server-rendered page.
+    const dealId = /^\/deals\/(\d+)(?:\/|$)/.exec(pathname)?.[1];
+    const paths = [
+      '/api/meta',
+      ...(pathname === '/' ? ['/api/home'] : []),
+      ...(dealId ? [`/api/deals/${dealId}`, `/api/deals/${dealId}/comments`] : []),
+    ];
     const user = await userForToken(db, parseCookies(req.headers.cookie)[SESSION_COOKIE]).catch(() => null);
     const out = {};
     for (const p of paths) {
@@ -358,4 +366,4 @@ export function createApp({
       return send(res, 500, { error: 'Something went wrong' });
     }
   };
-}
+      }
