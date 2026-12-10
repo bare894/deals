@@ -590,6 +590,11 @@ test('deal pages render escaped Open Graph tags; SPA fallback works', async () =
   assert.match(page, /<meta property="og:title" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt;">/);
   assert.match(page, /og:description" content="Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; on Shop\. Check the current price and vote on ShareDeals\./);
   assert.match(page, /<title>Big &quot;Sale&quot; &lt;b&gt;now&lt;\/b&gt; \| ShareDeals<\/title>/);
+  // The first render must not depend on a second request: the deal and its comments ride along in
+  // the page, because a failed fetch used to paint the app's error screen over a good deal page.
+  const boot = JSON.parse(page.match(/<script type="application\/json" id="boot-data">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(boot[`/api/deals/${r.data.deal.id}`]?.deal?.title, 'Big "Sale" <b>now</b>');
+  assert.ok(Array.isArray(boot[`/api/deals/${r.data.deal.id}/comments`]?.comments));
   assert.match(page, /product:price:currency" content="INR"/);
   const storePage = await fetch(`${base}/store/shop`).then((res) => res.text());
   assert.match(storePage, /<title>Shop Deals &amp; Offers Today \| ShareDeals<\/title>/);
