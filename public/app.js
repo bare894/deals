@@ -23,6 +23,9 @@ const app = $('#app');
 
 const state = { user: null, categories: [] };
 let routeSeq = 0;
+// True until the first route render finishes: on a full page load the server has already drawn this
+// page (content, title, meta), so a failed data fetch must not paint over it.
+let firstRender = true;
 let pageCleanup = null;
 
 // API answers the server embedded in the first page load (see bootData in src/app.js). Each is
@@ -870,6 +873,8 @@ window.addEventListener('popstate', renderRoute);
 async function renderRoute() {
   pageCleanup?.();
   pageCleanup = null;
+  const serverRendered = firstRender;
+  firstRender = false;
   const seq = ++routeSeq;
   const url = new URL(location.href);
   // Google/Facebook sign-ups land with ?new_user=<provider> (src/oauth.js): count the sign-up
@@ -897,7 +902,13 @@ async function renderRoute() {
     } catch (err) {
       if (seq !== routeSeq) return;
       if (err.status === 401) return goLogin();
-      setPage('Error', emptyState(err.status === 404 ? 'Not found' : 'Something went wrong', err.message, html`<a class="btn" href="/">Back to home</a>`));
+      if (serverRendered && app.childElementCount) {
+        // Keep the page the server sent. It is complete and indexable; an error screen here would
+        // replace a good deal page (Google's renderer showed "Error | ShareDeals" because of this).
+        console.warn('ShareDeals: kept the server-rendered page after a failed load', err);
+      } else {
+        setPage('Error', emptyState(err.status === 404 ? 'Not found' : 'Something went wrong', err.message, html`<a class="btn" href="/">Back to home</a>`));
+      }
     }
     if (seq === routeSeq) trackPageView();
     return;
