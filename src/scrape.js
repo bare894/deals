@@ -51,7 +51,7 @@ function guardedLookup(hostname, options, callback) {
   });
 }
 
-function requestOnce(url, { maxBytes, headers = {} }) {
+function requestOnce(url, { maxBytes, headers = {}, timeoutMs = TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && !allowPrivate() && isPrivateIp(url.hostname.replace(/^\[|\]$/g, ''))) {
       return reject(Object.assign(new Error('Blocked address'), { code: 'EBLOCKED' }));
@@ -63,7 +63,7 @@ function requestOnce(url, { maxBytes, headers = {} }) {
     const req = lib.request(url, {
       method: 'GET',
       lookup: guardedLookup,
-      timeout: TIMEOUT_MS,
+      timeout: timeoutMs,
       headers: {
         'user-agent': USER_AGENT,
         accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
@@ -109,11 +109,11 @@ function requestOnce(url, { maxBytes, headers = {} }) {
   });
 }
 
-export async function safeFetch(input, { maxBytes = MAX_BYTES, headers } = {}) {
+export async function safeFetch(input, { maxBytes = MAX_BYTES, headers, timeoutMs } = {}) {
   let url = input instanceof URL ? input : new URL(input);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Unsupported redirect');
-    const res = await requestOnce(url, { maxBytes, headers });
+    const res = await requestOnce(url, { maxBytes, headers, timeoutMs });
     if (res.redirect) {
       url = res.redirect;
       continue;
