@@ -32,6 +32,23 @@ export function crawlerConfigFromEnv(env = process.env) {
 const istNow = (now = Date.now()) => new Date(now + IST_MS);
 export const istDate = (now) => istNow(now).toISOString().slice(0, 10);
 
+// A dropped connection or a stalled request is not an answer. The catalogue APIs do both often enough
+// that one hiccup used to cost a whole day of that source's deals (Vijay Sales: "Timed out" on 9 Dec,
+// "read ECONNRESET" on 13 Dec), so transient failures are retried before the source is given up on.
+const TRANSIENT = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|EPIPE|socket hang up|aborted/i;
+async function withRetries(fn, attempts = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const retryable = err?.retryable === true
+        || (err?.retryable !== false && TRANSIENT.test(`${err?.code || ''} ${err?.message || ''}`));
+      if (attempt >= attempts || !retryable) throw err;
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+  }
+}
+
 // ------------------------------------------------------------ page helpers
 
 function metaContent(html, key) {
@@ -125,10 +142,17 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
       const items = [];
       const seen = new Set(); // the same product is often listed under several SKUs
       for (let page = 1, pages = 1; page <= Math.min(pages, maxPages); page++) {
-        const r = await fetch(`https://vsprod.vijaysales.com/graphql?query=${encodeURIComponent(query(page))}`, { maxBytes: 2_000_000, headers: { accept: 'application/json' } });
-        if (r.status !== 200) throw new Error(`catalogue page ${page}: HTTP ${r.status}`);
-        const data = JSON.parse(r.body).data?.products;
-        if (!data) throw new Error(`catalogue page ${page}: no products`);
+        // The catalogue answers in one 2 MB JSON document, from an Indian host: 8 s was not always
+        // enough, so this one request gets a longer deadline and up to three tries.
+        const data = await withRetries(async () => {
+          const r = await fetch(`https://vsprod.vijaysales.com/graphql?query=${encodeURIComponent(query(page))}`, { maxBytes: 2_000_000, headers: { accept: 'application/json' }, timeoutMs: 20_000 });
+          if (r.status !== 200) {
+            throw Object.assign(new Error(`catalogue page ${page}: HTTP ${r.status}`), { retryable: r.status >= 500 || r.status === 429 });
+          }
+          const products = JSON.parse(r.body).data?.products;
+          if (!products) throw new Error(`catalogue page ${page}: no products`);
+          return products;
+        });
         pages = data.page_info?.total_pages || 1;
         for (const p of data.items || []) {
           const title = String(p.name || '').trim().replace(/\s*\|\s*\S{0,3}$/, '');
