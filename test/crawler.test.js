@@ -220,6 +220,28 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
   ]);
 });
 
+test('Vijay Sales: a dropped catalogue connection is retried instead of losing the day', async () => {
+  const product = (sku, name, price, mrp, cats) => ({
+    sku, name, url_key: `item-${sku}`, stock_status: 'IN_STOCK', mrp,
+    small_image: { url: `https://vsprod.vijaysales.com/media/${sku}.png?optimize=medium&fit=bounds&height=&width=&format=jpeg` },
+    categories: ['Products', ...cats].map((name) => ({ name })), price_range: { minimum_price: { final_price: { value: price } } },
+  });
+  const items = [product('910001', 'Sony WH-CH720N Headphones', 8999, 14990, ['Headphones'])];
+  let catalogueCalls = 0;
+  const fetch = async (u) => {
+    if (String(u).includes('/p/')) return { status: 200, body: '<html></html>' }; // no product JSON-LD: keep the API's data
+    catalogueCalls++;
+    // What the live catalogue API did on 13 Dec (read ECONNRESET) and 9 Dec (Timed out).
+    if (catalogueCalls === 1) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+    return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: 1 }, items } } }) };
+  };
+  const stats = await crawler([vijaySalesSource({ fetch })]).runOnce({ force: true, now: clock + 41 * DAY });
+  assert.equal(catalogueCalls, 2, 'the failed page is asked again');
+  assert.equal(stats.vijaysales.error, undefined, 'no error recorded for the run');
+  assert.equal(stats.vijaysales.found, 1);
+  assert.equal(stats.vijaysales.posted, 1);
+});
+
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
   assert.equal(crawlerConfigFromEnv({}).maxDiscount, 0.65);
   assert.equal(crawlerConfigFromEnv({ CRAWLER_MAX_DISCOUNT: '0.5' }).maxDiscount, 0.5);
