@@ -214,6 +214,8 @@ export function createSeo({ db, repo }) {
   }
 
   async function page(base, pathname, query) {
+    // Typed or bookmarked, never linked from the site: /signup 404'd for anyone who guessed it.
+    if (pathname === '/signup') return { status: 301, redirect: `/register${query.toString() ? `?${query}` : ''}` };
     // Old query-string category links → clean category URLs.
     if (pathname === '/deals' && query.get('category') && !query.get('q')) {
       const rest = new URLSearchParams(query);
