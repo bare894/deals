@@ -648,6 +648,12 @@ test('SEO: robots, sitemap, clean URLs, real status codes, structured data', asy
 
   assert.equal((await get('/deals/999999')).status, 404);
   assert.equal((await get('/no/such/page')).status, 404);
+  // A typed or bookmarked /signup lands on the sign-up page instead of a 404.
+  const signup = await get('/signup');
+  assert.equal(signup.status, 301);
+  assert.equal(signup.headers.get('location'), '/register');
+  const signupQ = await get('/signup?ref=mail');
+  assert.equal(signupQ.headers.get('location'), '/register?ref=mail');
   assert.match(await (await get('/admin')).text(), /noindex/);
 
   const old = await get('/deals?category=electronics');
