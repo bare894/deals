@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, draftDetails, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -218,6 +218,14 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
     ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'Electronics', 7749900, 12949000, 'https://www.vijaysales.com/p/900001/item-900001'],
     ['AO Smith Intelli Plus UV Water Purifier', 'Home & Kitchen', 930900, 1360000, 'https://www.vijaysales.com/p/900002/item-900002'],
   ]);
+  // Each post carries a drafted description, built only from the title, store and category, and marked.
+  const drafted = await db.get(
+    `SELECT d.details, d.details_source FROM deals d JOIN users u ON u.id = d.submitted_by
+      WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
+  );
+  assert.equal(drafted.details_source, 'crawler');
+  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
+  assert.doesNotMatch(drafted.details, /₹|77,499|77499/, 'no price in the drafted text');
 });
 
 test('Vijay Sales: a dropped catalogue connection is retried instead of losing the day', async () => {
@@ -281,6 +289,14 @@ test('Vijay Sales: spending the page budget is reported as page_budget, not as t
   assert.equal(stats.vijaysales.posted, 0);
   assert.equal(stats.vijaysales.skipped.daily_limit, undefined, 'the post cap was never reached');
   assert.equal(stats.vijaysales.skipped.page_budget, 6, 'four pages (one post cap times four), then the rest are skipped');
+});
+
+test('draftDetails uses only the title, store and category it is given', () => {
+  const d = draftDetails({ title: '  Acme   Kettle 1.5L ', store: 'Vijay Sales', category: 'Home & Kitchen' });
+  assert.equal(d, 'Acme Kettle 1.5L is listed on Vijay Sales in the Home & Kitchen category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
+  assert.match(draftDetails({ title: 'Thing', store: '', category: 'Fashion' }), /^Thing is listed in the Fashion category\./);
+  assert.match(draftDetails({ title: 'Thing', store: 'Shop', category: '' }), /^Thing is listed on Shop\./);
+  assert.equal(draftDetails({ title: '' }), '');
 });
 
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
