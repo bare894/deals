@@ -138,6 +138,9 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
     key: 'vijaysales',
     name: 'Vijay Sales',
     needsReviews: false,
+    // Most of the catalogue is rejected (out of stock, other categories), so the run has to move its
+    // starting point each day or the same rejects consume the page budget forever.
+    rotatesCandidates: true,
     async list({ pause }) {
       const items = [];
       const seen = new Set(); // the same product is often listed under several SKUs
@@ -334,12 +337,19 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
 
     // 2. New products, biggest discount first, up to the daily limit.
     fresh.sort((a, b) => b.discount - a.discount);
+    // A rejected product stays "new", so a source whose candidates are mostly rejects (Vijay Sales) was
+    // re-examining the same high-discount ones every day and never reaching the rest of its catalogue.
+    // Such a source rotates where the list starts, and the cursor moves past what this run examined.
+    const rotate = Boolean(src.rotatesCandidates) && fresh.length > 0;
+    const start = rotate ? state.position % fresh.length : 0;
+    const queue = rotate ? [...fresh.slice(start), ...fresh.slice(0, start)] : fresh;
+    let lastLooked = -1;
     const category = (item) => guessCategory(item.labels || [], item.title || '');
     // Kind of product: the store's product type, else the start of the title ("Signature Laces: …").
     const kind = (item) => String(item.labels?.at(-1) || String(item.title || '').split(/[:|-]/)[0]).trim().toLowerCase();
     const perKind = new Map();
     let enriched = 0;
-    for (const { item, link } of fresh) {
+    for (const [i, { item, link }] of queue.entries()) {
       if (stats.posted >= config.maxPostsPerSource) {
         skip('daily_limit');
         continue;
@@ -352,10 +362,12 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       }
       if (src.enrich) {
         // Page fetches are slow and polite: cap how many a run spends on candidates that then get skipped.
+        // This is the page budget, not the post cap: nothing has been posted to reach it.
         if (++enriched > config.maxPostsPerSource * 4) {
-          skip('daily_limit');
+          skip('page_budget');
           continue;
         }
+        lastLooked = i;
         try {
           await src.enrich(item);
         } catch {
@@ -403,6 +415,16 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       } catch (err) {
         skip(err.status === 409 ? 'already_posted' : 'invalid');
       }
+    }
+    if (rotate) {
+      // Posted products leave the queue, so step back by however many this run posted; the next run
+      // starts at the first candidate this one did not reach.
+      const step = lastLooked < 0 ? 1 : Math.max(0, lastLooked + 1 - stats.posted);
+      state.position = start + step;
+      await db.run(
+        'INSERT INTO crawler_state (source, position, updated_at) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET position = EXCLUDED.position, updated_at = EXCLUDED.updated_at',
+        src.key, state.position, Date.now(),
+      );
     }
     return stats;
   }
