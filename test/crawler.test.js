@@ -264,11 +264,15 @@ test('Vijay Sales: each run starts where the last stopped, so the catalogue gets
   };
   const c = crawler([vijaySalesSource({ fetch })], { maxPostsPerSource: 2, maxPerType: 5 });
   const day1 = await c.runOnce({ force: true, now: clock + 60 * DAY });
+  const pos = (await db.get("SELECT position FROM crawler_state WHERE source = 'vijaysales'")).position;
+  assert.equal(pos, 500, 'the cursor jumps a fixed stride, not just the candidates it could examine');
   const day2 = await c.runOnce({ force: true, now: clock + 61 * DAY });
   assert.equal(day1.vijaysales.posted, 2);
   assert.equal(day2.vijaysales.posted, 2);
   assert.deepEqual(fetched.slice(0, 2), ['93000', '93001'], 'first run takes the top two');
-  assert.deepEqual(fetched.slice(2, 4), ['93002', '93003'], 'the next run picks up where the first stopped');
+  const second = fetched.slice(2);
+  assert.ok(second.length >= 1, 'the second run looks at something');
+  assert.ok(!second.some((sku) => ['93000', '93001'].includes(sku)), 'and it is somewhere else in the catalogue');
 });
 
 test('Vijay Sales: spending the page budget is reported as page_budget, not as the daily post cap', async () => {
