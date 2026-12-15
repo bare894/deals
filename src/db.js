@@ -461,6 +461,12 @@ CREATE TABLE price_drop_mails (
   PRIMARY KEY (user_id, deal_id)
 );
 `,
+  // 17: who wrote a deal's description. The crawler drafts one when it posts a deal
+  //     (details_source = 'crawler'); a person editing the description clears it, so drafted text is
+  //     always recognisable and never mistaken for someone's own writing.
+  `
+ALTER TABLE deals ADD COLUMN details_source TEXT;
+`,
 ];
 
 const TABLES = ['price_drop_mails', 'outbound_clicks', 'page_intros', 'extra_stores', 'crawler_state', 'crawler_runs', 'blocked_terms', 'user_blocks', 'alert_hits', 'alerts', 'push_log', 'push_tokens', 'page_views', 'password_resets', 'feedback', 'app_login_codes', 'moderation_actions', 'reports', 'views', 'bookmarks', 'comments', 'votes', 'offers', 'deals', 'categories', 'sessions', 'oauth_identities', 'users', 'schema_migrations'];
