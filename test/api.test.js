@@ -582,6 +582,21 @@ test('CSRF defenses on mutating requests', async () => {
   assert.equal(cross.status, 403);
 });
 
+test('a drafted description is marked, and a hand edit clears the mark', async () => {
+  const c = client();
+  await c.login('voter');
+  const r = await c.post('/api/deals', dealBody('https://draft.com/x', { title: 'Draft Marker Kettle', details: '' }));
+  const id = r.data.deal.id;
+  await db.run("UPDATE deals SET details = 'Draft text.', details_source = 'crawler' WHERE id = ?", id);
+  assert.equal((await c.get(`/api/deals/${id}`)).data.deal.detailsSource, 'crawler');
+  const adm = client();
+  await adm.login('admin@t.test');
+  const edited = await adm.patch(`/api/deals/${id}`, { title: 'Draft Marker Kettle', details: 'Written by hand.' });
+  assert.equal(edited.status, 200, JSON.stringify(edited.data));
+  assert.equal(edited.data.deal.details, 'Written by hand.');
+  assert.equal(edited.data.deal.detailsSource, null, 'the draft mark goes when a person rewrites it');
+});
+
 test('deal pages render escaped Open Graph tags; SPA fallback works', async () => {
   const c = client();
   await c.login('voter');
