@@ -216,8 +216,9 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     await blocklist.assertAllowed(d.title, d.details, offer?.store, offer?.note);
     await tx(db, async () => {
       await db.run(
-        'UPDATE deals SET title = ?, image_url = ?, category_id = ?, details = ?, gtin = COALESCE(?, gtin), mpn = COALESCE(?, mpn), updated_at = ? WHERE id = ?',
-        d.title, d.imageUrl, d.categoryId, d.details, d.gtin, d.mpn, Date.now(), row.id,
+        'UPDATE deals SET title = ?, image_url = ?, category_id = ?, details = ?, details_source = ?, gtin = COALESCE(?, gtin), mpn = COALESCE(?, mpn), updated_at = ? WHERE id = ?',
+        // Someone rewriting the description makes it theirs: the "drafted by the crawler" mark goes.
+        d.title, d.imageUrl, d.categoryId, d.details, d.details === row.details ? row.details_source : null, d.gtin, d.mpn, Date.now(), row.id,
       );
       if (offer) {
         await db.run(
