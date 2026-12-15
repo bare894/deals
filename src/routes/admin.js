@@ -12,9 +12,12 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
   // The daily deal crawler (src/crawler.js): its settings, each source's state and the last runs.
   route('GET', '/api/admin/crawler', ADMIN, async () => {
     const runs = await db.all('SELECT run_date, started_at, finished_at, status, stats FROM crawler_runs ORDER BY started_at DESC LIMIT 14');
+    // Where each source has got to in its own list (Souled's sitemap position, Vijay's rotation cursor).
+    const state = await db.all('SELECT source, position, updated_at FROM crawler_state');
     return {
       running: crawler.isRunning(),
       config: crawler.config,
+      state,
       sources: crawler.sources.map((s) => ({ key: s.key, name: s.name, waiting: s.missing || null })),
       runs: runs.map((r) => ({ ...r, stats: r.stats ? JSON.parse(r.stats) : null })),
     };
@@ -476,4 +479,4 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
     }
     return { scope: mine ? 'own' : 'all', page, hasMore: rows.length > 50, items };
   });
-                   }
+}
