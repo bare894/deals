@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, draftDetails, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -224,7 +224,7 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
   );
   assert.equal(drafted.details_source, 'crawler');
-  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
+  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
   assert.doesNotMatch(drafted.details, /₹|77,499|77499/, 'no price in the drafted text');
 });
 
@@ -291,11 +291,23 @@ test('Vijay Sales: spending the page budget is reported as page_budget, not as t
   assert.equal(stats.vijaysales.skipped.page_budget, 6, 'four pages (one post cap times four), then the rest are skipped');
 });
 
+test('shortTitle drops the spec dump at the first pipe, bracket or slash', () => {
+  assert.equal(shortTitle('Elica 60cm Filterless Auto Clean Kitchen Chimney | 1500 Cubic Meters per hour Suction | BLDC'), 'Elica 60cm Filterless Auto Clean Kitchen Chimney');
+  assert.equal(shortTitle('Acer Aspire 15 Thin and Light Laptop (AMD Ryzen 3 3200U/ 8GB RAM/ 512GB SSD/ Windows 11) UN.38BSI.004'), 'Acer Aspire 15 Thin and Light Laptop');
+  assert.equal(shortTitle('boAt Aavante Bar A2060 (P230729)'), 'boAt Aavante Bar A2060');
+  assert.equal(shortTitle('Solids: Redline Men Oversized Pullovers'), 'Solids: Redline Men Oversized Pullovers', 'a title with no break is kept');
+  assert.equal(shortTitle('TV (32 inch)'), 'TV (32 inch)', 'a cut too short to mean anything keeps the whole title');
+  const long = shortTitle('Prestige Induction Cooktop With Feather Touch Control And Automatic Voltage Regulator Extra Words Here');
+  assert.ok(long.length <= 70 && !long.endsWith(' '), long);
+});
+
 test('draftDetails uses only the title, store and category it is given', () => {
   const d = draftDetails({ title: '  Acme   Kettle 1.5L ', store: 'Vijay Sales', category: 'Home & Kitchen' });
   assert.equal(d, 'Acme Kettle 1.5L is listed on Vijay Sales in the Home & Kitchen category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
   assert.match(draftDetails({ title: 'Thing', store: '', category: 'Fashion' }), /^Thing is listed in the Fashion category\./);
   assert.match(draftDetails({ title: 'Thing', store: 'Shop', category: '' }), /^Thing is listed on Shop\./);
+  // A store whose name already starts with "The" must not get a second one.
+  assert.match(draftDetails({ title: 'LOTR: Ruling Ring Men Jackets', store: 'The Souled Store', category: 'Fashion' }), /so check The Souled Store page for the current price/);
   assert.equal(draftDetails({ title: '' }), '');
 });
 
