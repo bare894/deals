@@ -125,17 +125,36 @@ export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
 }
 
 /**
+ * The part of a store's title a person would actually say: up to the first pipe, bracket or slash, which
+ * is where these listings start piling on specs ("| 1500 Cubic Meters per hour", "(AMD Ryzen 3 3200U/
+ * 8GB RAM/ 512GB SSD/ ...)"). A description that is mostly a model number reads like a spec sheet, so
+ * the dump goes. Long titles with no such break are clipped at a word boundary as a backstop.
+ */
+export function shortTitle(title, max = 70) {
+  const full = String(title || '').trim().replace(/\s+/g, ' ');
+  if (!full) return '';
+  const cut = full.split(/[|([\/]/)[0].trim().replace(/[\s,;:.\-]+$/, '');
+  // Too short to mean anything on its own ("TV", "Men") - keep the full title instead.
+  const base = cut.length >= 10 ? cut : full;
+  if (base.length <= max) return base;
+  const clipped = base.slice(0, max);
+  const atSpace = clipped.lastIndexOf(' ');
+  return (atSpace > 20 ? clipped.slice(0, atSpace) : clipped).replace(/[\s,;:.\-]+$/, '');
+}
+
+/**
  * The description a crawled deal is posted with. Written only from what we already hold (title,
  * store, category) and never from the price, so it cannot state a price that goes stale or invent a
  * spec or a claim. `detailsSource` marks it as drafted, so a person's writing is never confused with it.
  */
 export function draftDetails({ title, store, category }) {
-  const t = String(title || '').trim().replace(/\s+/g, ' ');
+  const t = shortTitle(title);
   if (!t) return '';
   const s = String(store || '').trim();
   const c = String(category || '').trim();
   const listed = s && c ? `is listed on ${s} in the ${c} category` : s ? `is listed on ${s}` : c ? `is listed in the ${c} category` : 'is listed on ShareDeals';
-  const check = s ? `check the ${s} page for the current price` : 'check the store page for the current price';
+  // "check the The Souled Store page" reads wrong; a name that already starts with "The" takes no article.
+  const check = s ? `check ${/^the\s/i.test(s) ? s : `the ${s}`} page for the current price` : 'check the store page for the current price';
   return `${t} ${listed}. Prices and availability change often, so ${check} before you buy.`;
 }
 
