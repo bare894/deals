@@ -72,7 +72,7 @@ export function createRepo(db, { amazonTag = null, onPriceDrop = null } = {}) {
       createdAt: row.created_at,
       poster: { id: row.submitted_by, handle: row.poster_handle },
     };
-    if (full) Object.assign(deal, { details: row.details, gtin: row.gtin, mpn: row.mpn, updatedAt: row.updated_at, mergedInto: row.merged_into });
+    if (full) Object.assign(deal, { details: row.details, detailsSource: row.details_source || null, gtin: row.gtin, mpn: row.mpn, updatedAt: row.updated_at, mergedInto: row.merged_into });
     if (offers) deal.offers = offers.map((o) => serializeOffer(o, { withLinks }));
     return deal;
   }
@@ -376,9 +376,9 @@ export function createRepo(db, { amazonTag = null, onPriceDrop = null } = {}) {
     return tx(db, async () => {
       const now = Date.now();
       const { id: dealId } = await db.get(
-        `INSERT INTO deals (submitted_by, title, image_url, category_id, details, gtin, mpn, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-        userId, d.title, d.imageUrl, d.categoryId, d.details, d.gtin, d.mpn, now, now,
+        `INSERT INTO deals (submitted_by, title, image_url, category_id, details, details_source, gtin, mpn, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        userId, d.title, d.imageUrl, d.categoryId, d.details, d.detailsSource || null, d.gtin, d.mpn, now, now,
       );
       await insertOffer(dealId, userId, link, offer);
       return dealId;
