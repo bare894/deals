@@ -242,6 +242,47 @@ test('Vijay Sales: a dropped catalogue connection is retried instead of losing t
   assert.equal(stats.vijaysales.posted, 1);
 });
 
+test('Vijay Sales: each run starts where the last stopped, so the catalogue gets walked', async () => {
+  const make = (i) => ({
+    sku: `9300${i}`, name: `Rotation Speaker Model ${i}`, url_key: `item-9300${i}`, stock_status: 'IN_STOCK', mrp: 10000,
+    small_image: { url: `https://vsprod.vijaysales.com/media/9300${i}.png?optimize=medium&fit=bounds&height=&width=&format=jpeg` },
+    categories: ['Products', 'Speakers'].map((name) => ({ name })), price_range: { minimum_price: { final_price: { value: 5000 } } },
+  });
+  const items = Array.from({ length: 10 }, (_, i) => make(i));
+  const fetched = [];
+  const fetch = async (u) => {
+    if (String(u).includes('/p/')) { fetched.push(String(u).match(/\/p\/(\d+)/)[1]); return { status: 200, body: '<html></html>' }; }
+    return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: 1 }, items } } }) };
+  };
+  const c = crawler([vijaySalesSource({ fetch })], { maxPostsPerSource: 2, maxPerType: 5 });
+  const day1 = await c.runOnce({ force: true, now: clock + 60 * DAY });
+  const day2 = await c.runOnce({ force: true, now: clock + 61 * DAY });
+  assert.equal(day1.vijaysales.posted, 2);
+  assert.equal(day2.vijaysales.posted, 2);
+  assert.deepEqual(fetched.slice(0, 2), ['93000', '93001'], 'first run takes the top two');
+  assert.deepEqual(fetched.slice(2, 4), ['93002', '93003'], 'the next run picks up where the first stopped');
+});
+
+test('Vijay Sales: spending the page budget is reported as page_budget, not as the daily post cap', async () => {
+  const make = (i) => ({
+    sku: `9400${i}`, name: `Budget Speaker Model ${i}`, url_key: `item-9400${i}`, stock_status: 'IN_STOCK', mrp: 10000,
+    small_image: { url: `https://vsprod.vijaysales.com/media/9400${i}.png?optimize=medium&fit=bounds&height=&width=&format=jpeg` },
+    categories: ['Products', 'Speakers'].map((name) => ({ name })), price_range: { minimum_price: { final_price: { value: 5000 } } },
+  });
+  const items = Array.from({ length: 10 }, (_, i) => make(i));
+  // Every product page says sold out, so each candidate costs a page fetch and then gets rejected.
+  const fetch = async (u) => {
+    if (String(u).includes('/p/')) {
+      return { status: 200, body: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { '@type': 'AggregateOffer', availability: 'https://schema.org/OutOfStock', price: '5000' } })}</script>` };
+    }
+    return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: 1 }, items } } }) };
+  };
+  const stats = await crawler([vijaySalesSource({ fetch })], { maxPostsPerSource: 1 }).runOnce({ force: true, now: clock + 62 * DAY });
+  assert.equal(stats.vijaysales.posted, 0);
+  assert.equal(stats.vijaysales.skipped.daily_limit, undefined, 'the post cap was never reached');
+  assert.equal(stats.vijaysales.skipped.page_budget, 6, 'four pages (one post cap times four), then the rest are skipped');
+});
+
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
   assert.equal(crawlerConfigFromEnv({}).maxDiscount, 0.65);
   assert.equal(crawlerConfigFromEnv({ CRAWLER_MAX_DISCOUNT: '0.5' }).maxDiscount, 0.5);
