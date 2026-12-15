@@ -125,6 +125,21 @@ export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
 }
 
 /**
+ * The description a crawled deal is posted with. Written only from what we already hold (title,
+ * store, category) and never from the price, so it cannot state a price that goes stale or invent a
+ * spec or a claim. `detailsSource` marks it as drafted, so a person's writing is never confused with it.
+ */
+export function draftDetails({ title, store, category }) {
+  const t = String(title || '').trim().replace(/\s+/g, ' ');
+  if (!t) return '';
+  const s = String(store || '').trim();
+  const c = String(category || '').trim();
+  const listed = s && c ? `is listed on ${s} in the ${c} category` : s ? `is listed on ${s}` : c ? `is listed in the ${c} category` : 'is listed on ShareDeals';
+  const check = s ? `check the ${s} page for the current price` : 'check the store page for the current price';
+  return `${t} ${listed}. Prices and availability change often, so ${check} before you buy.`;
+}
+
+/**
  * Vijay Sales: its whole catalogue (~5,900 products) from the public GraphQL API its product pages
  * use, 200 a request. Prices are the site's own (final price and MRP). No reviews.
  */
@@ -400,8 +415,11 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         continue;
       }
       try {
-        const deal = await validateDealBody(db, { title: String(item.title || '').slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: '' });
-        const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: approvedStores[link.storeKey] || src.name });
+        const storeName = approvedStores[link.storeKey] || src.name;
+        // Posted with a drafted description, so the backlog of pages without one stops growing.
+        const deal = await validateDealBody(db, { title: String(item.title || '').slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: draftDetails({ title: item.title, store: storeName, category: cat }) });
+        deal.detailsSource = 'crawler';
+        const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: storeName });
         await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
         if ((await repo.findMatches(deal, { storeKey: link.storeKey })).some((m) => m.confidence === 'high')) {
           skip('same_product_on_site');
