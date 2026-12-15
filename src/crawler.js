@@ -13,6 +13,8 @@ import { safeFetch, guessCategory, decodeEntities } from './scrape.js';
 import { resolveLink, validateDealBody, validateOfferBody } from './routes/common.js';
 
 const IST_MS = 5.5 * 3600_000;
+// How far a rotating source's candidate window moves each run (see the cursor step in runSource).
+const ROTATION_STRIDE = 500;
 const BOT = { handle: 'Sharedeals Admin', email: 'bot@sharedeals.in' };
 
 export function crawlerConfigFromEnv(env = process.env) {
@@ -454,10 +456,12 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       }
     }
     if (rotate) {
-      // Posted products leave the queue, so step back by however many this run posted; the next run
-      // starts at the first candidate this one did not reach.
-      const step = lastLooked < 0 ? 1 : Math.max(0, lastLooked + 1 - stats.posted);
-      state.position = start + step;
+      // Jump a fixed stride each run rather than creeping forward by the 120 candidates a run can
+      // actually examine: at that pace a full pass of a 3,500-product catalogue takes a month. A
+      // stride of 500 walks it in about a week, at the cost of re-reading the top-discount candidates
+      // weekly instead of daily. If a run somehow examines more than the stride, that wins.
+      const examined = lastLooked < 0 ? 1 : Math.max(1, lastLooked + 1 - stats.posted);
+      state.position = start + Math.max(ROTATION_STRIDE, examined);
       await db.run(
         'INSERT INTO crawler_state (source, position, updated_at) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET position = EXCLUDED.position, updated_at = EXCLUDED.updated_at',
         src.key, state.position, Date.now(),
