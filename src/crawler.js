@@ -118,12 +118,33 @@ export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
       const nodes = jsonLdNodes(r.body);
       const product = ldOfType(nodes, 'Product') || {};
       const crumbs = (ldOfType(nodes, 'BreadcrumbList')?.itemListElement || []).map((e) => String(e.name || '')).slice(1, -1);
-      item.title = metaContent(r.body, 'og:title').replace(/^Buy\s+/i, '').replace(/\s+Online$/i, '') || String(product.name || '');
+      item.title = cleanTitle(metaContent(r.body, 'og:title').replace(/^Buy\s+/i, '')) || String(product.name || '');
       item.imageUrl = [product.image].flat()[0] || metaContent(r.body, 'og:image');
       // Only the product type ("Men Low Top Sneakers"): the next crumb is the fandom ("Marvel Comics"…).
       item.labels = crumbs.slice(0, 1);
     },
   };
+}
+
+/**
+ * Stores put their own page title in front of the product name: "… online at The Souled Store.",
+ * "… Online.", "… Nline". Stripped so a deal shows the product, not the store's marketing tail, which
+ * otherwise ends up in the page title, the drafted description and search results. Only that tail moves;
+ * a title that is nothing but the tail is left as it is.
+ */
+const STORE_TAIL = [
+  /[\s,]*\bonline\s+at\s+the\s+souled\s+store\s*\.?$/i,
+  /[\s,]*\bonline\s+at\s+the\s+so\s*\.?$/i, // the same tail, cut off mid-word by the store's page
+  /[\s,]*\bonline\s*\.?$/i,
+  /[\s,]*\bnline\s*\.?$/i, // a mangled "Online"
+];
+export function cleanTitle(title) {
+  let t = String(title || '').trim();
+  for (const re of STORE_TAIL) {
+    const stripped = t.replace(re, '').trim();
+    if (stripped.length >= 3) t = stripped;
+  }
+  return t;
 }
 
 /**
@@ -437,8 +458,10 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       }
       try {
         const storeName = approvedStores[link.storeKey] || src.name;
+        // A store's own page title can still carry its marketing tail; it never reaches the site.
+        const title = cleanTitle(item.title);
         // Posted with a drafted description, so the backlog of pages without one stops growing.
-        const deal = await validateDealBody(db, { title: String(item.title || '').slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: draftDetails({ title: item.title, store: storeName, category: cat }) });
+        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: draftDetails({ title, store: storeName, category: cat }) });
         deal.detailsSource = 'crawler';
         const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: storeName });
         await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
