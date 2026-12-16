@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, cleanTitle, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -303,6 +303,46 @@ test('shortTitle drops the spec dump at the first pipe, bracket or slash', () =>
   assert.equal(shortTitle('TV (32 inch)'), 'TV (32 inch)', 'a cut too short to mean anything keeps the whole title');
   const long = shortTitle('Prestige Induction Cooktop With Feather Touch Control And Automatic Voltage Regulator Extra Words Here');
   assert.ok(long.length <= 70 && !long.endsWith(' '), long);
+});
+
+test('cleanTitle strips the store tail a page title arrives with, and nothing else', () => {
+  assert.equal(cleanTitle('Jacquard Polo: Chestnut Polo Online.'), 'Jacquard Polo: Chestnut Polo');
+  assert.equal(cleanTitle('Solids: Jet Black Women Tank Tops online at The Souled Store.'), 'Solids: Jet Black Women Tank Tops');
+  assert.equal(cleanTitle('Minions: Groupie Women Lounge Shorts Online at The Souled Store'), 'Minions: Groupie Women Lounge Shorts');
+  assert.equal(cleanTitle('Solids: Sage Green T-Shirts, Unisex T-shirts online at The Souled Store'), 'Solids: Sage Green T-Shirts, Unisex T-shirts');
+  assert.equal(cleanTitle('Stretch Pants: Cloud Grey For Men Nline'), 'Stretch Pants: Cloud Grey For Men');
+  assert.equal(cleanTitle('Disney: Spaced Out ft. Mickey Mouse (Oversized) Girls Cotton Oversized T-Shirts online at The So'), 'Disney: Spaced Out ft. Mickey Mouse (Oversized) Girls Cotton Oversized T-Shirts');
+  assert.equal(cleanTitle('Sennheiser CX 80 U USB-C Wired In-Ear Earphones | Inline Mic & Remote'), 'Sennheiser CX 80 U USB-C Wired In-Ear Earphones | Inline Mic & Remote', '"Inline" is a real word, not a mangled "Online"');
+  assert.equal(cleanTitle('Ben 10: Aliens  Boxer Shorts'), 'Ben 10: Aliens  Boxer Shorts', 'nothing else in the title moves');
+  assert.equal(cleanTitle('Online.'), 'Online.', 'a title that is only the tail is left alone');
+});
+
+test('a store tail in the page title never reaches the posted deal', async () => {
+  await db.run("DELETE FROM offers WHERE store = 'The Souled Store'");
+  await db.run('DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)');
+  const page = (og, type) => `<html><head><meta property="og:title" content="${og}"><meta property="og:image" content="https://prod-img.thesouledstore.com/x.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Short","image":["https://prod-img.thesouledstore.com/x.jpg"],"sku":"1"},
+{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home"},{"@type":"ListItem","position":2,"name":"${type}"}]}]}</script></head></html>`;
+  const pages = {
+    'jet-black': page('Buy Solids: Jet Black Women Tank Tops online at The Souled Store.', 'Tank Tops'),
+    'mint-socks': page('Buy Souled Socks: Mint Macron Women Socks Online.', 'Socks'),
+  };
+  const fetch = async (url) => {
+    const u = String(url);
+    if (u === 'https://www.thesouledstore.com/sitemap.xml') return { status: 200, body: `<urlset>${Object.keys(pages).map((s) => `<url><loc>${SS}${s}</loc></url>`).join('')}</urlset>` };
+    if (/api\/v2\/product\/[^/]+\/pricing$/.test(u)) return { status: 200, body: JSON.stringify({ price: 500, spl_price: 0, mrp: 1000 }) };
+    const slug = u.startsWith(SS) && u.slice(SS.length);
+    return pages[slug] ? { status: 200, body: pages[slug] } : { status: 404, body: '' };
+  };
+  await crawler([souledStoreSource({ fetch })]).runOnce({ force: true, now: clock + 30 * DAY });
+  const deals = await botDeals();
+  const titles = deals.map((d) => d.title);
+  assert.ok(titles.includes('Solids: Jet Black Women Tank Tops'), titles.join(' / '));
+  assert.ok(titles.includes('Souled Socks: Mint Macron Women Socks'), titles.join(' / '));
+  assert.ok(!titles.some((t) => /online\s+at\s+the\s+souled\s+store|online\.?$|nline$/i.test(t)), 'no posted title carries the store tail');
+  const rows = await db.all('SELECT details FROM deals WHERE title IN (?, ?)', 'Solids: Jet Black Women Tank Tops', 'Souled Socks: Mint Macron Women Socks');
+  assert.equal(rows.length, 2);
+  assert.ok(!rows.some((r) => /online\s+at\s+the\s+souled\s+store/i.test(r.details || '')), 'the drafted description starts from the clean title too');
 });
 
 test('draftDetails uses only the title, store and category it is given', () => {
