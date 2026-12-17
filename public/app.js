@@ -889,8 +889,12 @@ async function renderRoute() {
   // The side Feedback tab says which page the feedback came from (shown in Admin → Feedback).
   const fbTab = $('#feedback-tab');
   if (fbTab) {
-    fbTab.hidden = url.pathname === '/feedback' || url.pathname.startsWith('/admin');
-    fbTab.href = `/feedback?from=${encodeURIComponent(url.pathname + url.search)}`;
+    // On /feedback itself (and the admin pages) the tab would only point back at the page it is on,
+    // and each visit re-encoded the last "from" into the next one: /feedback?from=/feedback?from=...
+    // Google found hundreds of those. The tab is hidden there, and its link goes to the plain page.
+    const onFb = url.pathname === '/feedback' || url.pathname.startsWith('/admin');
+    fbTab.hidden = onFb;
+    fbTab.href = onFb ? '/feedback' : `/feedback?from=${encodeURIComponent(url.pathname + url.search)}`;
   }
   const search = $('#search-form input');
   if (search) search.value = url.pathname === '/deals' ? url.searchParams.get('q') || '' : '';
