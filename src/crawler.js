@@ -15,6 +15,9 @@ import { resolveLink, validateDealBody, validateOfferBody } from './routes/commo
 const IST_MS = 5.5 * 3600_000;
 // How far a rotating source's candidate window moves each run (see the cursor step in runSource).
 const ROTATION_STRIDE = 500;
+// Vijay Sales answers availability per delivery pincode, and its product page checks this one until a
+// visitor enters their own: it is the state every visitor lands on.
+const VIJAY_DEFAULT_PINCODE = '520013';
 const BOT = { handle: 'Sharedeals Admin', email: 'bot@sharedeals.in' };
 
 export function crawlerConfigFromEnv(env = process.env) {
@@ -252,6 +255,20 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
       if (/OutOfStock|SoldOut|Discontinued/i.test(String(offer.availability || ''))) item.inStock = false;
       const price = Number(offer.price ?? offer.lowPrice);
       if (price > 0) item.pagePrice = price;
+      // The page's own structured data says InStock even when the buy box reads "Currently unavailable":
+      // Vijay decides availability per delivery pincode, and every visitor starts on the site's default
+      // one. Ask the same serviceability endpoint the product page asks, so a deal is only posted when a
+      // visitor would actually see "Add to Cart". A check that cannot answer leaves the post alone.
+      const sku = decodeURIComponent(String(item.url).split('/p/')[1]?.split('/')[0] || '');
+      if (sku) {
+        try {
+          const svc = await fetch(`https://oms.vijaysales.systems/v1/servicability?pincode=${VIJAY_DEFAULT_PINCODE}&vanNo=${encodeURIComponent(sku)}&storeList=true`, { maxBytes: 20_000, headers: { accept: 'application/json' }, timeoutMs: 15_000 });
+          const d = svc.status === 200 ? JSON.parse(svc.body)?.data?.[sku] : null;
+          if (d && (d.isServiceable === false || Number(d.maxQuantity) === 0)) item.inStock = false;
+        } catch {
+          /* the stock answer is a bonus, not a reason to lose the product */
+        }
+      }
     },
   };
 }
