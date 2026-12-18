@@ -195,12 +195,18 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       product('900008', 'boAt Aavante Bar A2060 (P230729)', 3000, 9000, ['Speakers']), // stub title with an internal code
       product('900009', 'Philips Air Fryer HD9200', 4000, 7000, ['Air Fryers']), // the catalogue says in stock, its page says sold out
       product('900010', 'Prestige Induction Cooktop', 2000, 3500, ['Induction Cooktops']), // the page shows another price
+      product('900011', 'Sony Bravia 55 inch 4K TV', 60000, 90000, ['Televisions']), // in stock in the catalogue and in the page's structured data, but not serviceable
     ],
   ];
   const calls = [];
   const productPage = (availability, price) => ({ status: 200, body: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { '@type': 'AggregateOffer', availability: `https://schema.org/${availability}`, price: String(price), lowPrice: String(price) } })}</script>` });
   const fetch = async (u) => {
     calls.push(u);
+    if (String(u).includes('oms.vijaysales.systems')) {
+      const sku = decodeURIComponent(String(u)).match(/vanNo=([^&]+)/)[1];
+      const available = sku !== '900011';
+      return { status: 200, body: JSON.stringify({ data: { [sku]: { isServiceable: available, maxQuantity: available ? 5 : 0 } } }) };
+    }
     if (String(u).includes('/p/')) {
       if (u.includes('900009')) return productPage('OutOfStock', 4000);
       if (u.includes('900010')) return productPage('InStock', 2600);
@@ -210,9 +216,10 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
     return { status: 200, body: JSON.stringify({ data: { products: { page_info: { total_pages: pages.length }, items: pages[page - 1] } } }) };
   };
   const stats = await crawler([vijaySalesSource({ fetch })]).runOnce({ force: true, now: clock + 40 * DAY });
-  assert.equal(calls.filter((c) => !c.includes('/p/')).length, 2, 'every catalogue page');
-  assert.equal(calls.filter((c) => c.includes('/p/')).length, 4, 'a product page only for deals about to be posted');
-  assert.deepEqual(stats.vijaysales, { found: 7, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1, out_of_stock: 2, implausible_discount: 1, price_mismatch: 1 } });
+  assert.equal(calls.filter((c) => !c.includes('/p/') && !c.includes('oms.vijaysales.systems')).length, 2, 'every catalogue page');
+  assert.equal(calls.filter((c) => c.includes('/p/')).length, 5, 'a product page only for deals about to be posted');
+  assert.equal(calls.filter((c) => c.includes('oms.vijaysales.systems')).length, 5, 'and the stock answer for the same candidates');
+  assert.deepEqual(stats.vijaysales, { found: 8, posted: 2, updated: 0, expired: 0, skipped: { no_discount: 1, out_of_stock: 3, implausible_discount: 1, price_mismatch: 1 } });
   const posted = (await botDeals()).filter((d) => d.store === 'Vijay Sales');
   assert.deepEqual(posted.map((d) => [d.title, d.category, d.price_cents, d.full_price_cents, d.source_url]), [
     ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'Electronics', 7749900, 12949000, 'https://www.vijaysales.com/p/900001/item-900001'],
