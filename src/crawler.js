@@ -386,15 +386,34 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         } else {
           const price = Math.round(item.price * 100);
           const full = Math.round(item.mrp * 100);
+          // An expiry a person made is final: the price is kept current, but nothing else moves.
+          const heldByHand = Boolean(existing.expired_at) && existing.expired_by !== botId;
           if (price !== existing.price_cents || full !== existing.full_price_cents) {
             await db.run('UPDATE offers SET price_cents = ?, full_price_cents = ?, updated_at = ? WHERE id = ?', price, full, now, existing.id);
             await repo.refreshDealPricing(existing.deal_id);
-            indexNow?.queue([existing.deal_id]);
-            stats.updated++;
+            if (!heldByHand) {
+              indexNow?.queue([existing.deal_id]);
+              stats.updated++;
+            }
           }
-          // The bot expired it when the discount ended, and the discount is back.
+          // Only the bot's own expiry (the discount ended, the product came back) may be undone here.
           if (existing.expired_at && existing.expired_by === botId) await db.run('UPDATE deals SET expired_at = NULL, expired_by = NULL WHERE id = ?', existing.deal_id);
+          else if (heldByHand) skip('expired_by_hand');
         }
+        continue;
+      }
+      // No live listing for this product, but a person may have expired it on purpose. That stays final:
+      // the crawl must not bring the product back as a fresh deal either. Only an expiry the bot itself
+      // made (or none at all) leaves the product free to be posted again.
+      const expiredByHand = await db.get(
+        `SELECT d.id FROM deals d JOIN offers o ON o.deal_id = d.id
+          WHERE o.canonical_url_hash = ? AND d.status = 'active' AND d.expired_at IS NOT NULL
+            AND (d.expired_by IS NULL OR d.expired_by != ?)
+          ORDER BY d.expired_at DESC LIMIT 1`,
+        link.hash, botId,
+      );
+      if (expiredByHand) {
+        skip('expired_by_hand');
         continue;
       }
       if (!isDeal) {
