@@ -119,6 +119,35 @@ test('Souled Store: whole catalogue, no review rule, biggest discounts first, on
   assert.deepEqual([s.updated, mug.expired_at, mug.price_cents], [1, null, 34900]);
 });
 
+test('a deal a person expired is never brought back, not by a re-find and not as a new deal', async () => {
+  await db.run("DELETE FROM offers WHERE store = 'The Souled Store'");
+  await db.run('DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)');
+  const pricing = { 'green-sneakers': { price: 2699, spl_price: 2399, mrp: 3999 } };
+  const ss = souledFetch(pricing);
+  const c = crawler([souledStoreSource({ fetch: ss.fetch })]);
+  await c.runOnce({ force: true, now: clock + 70 * DAY });
+  const deal = await db.get("SELECT d.id FROM deals d JOIN offers o ON o.deal_id = d.id WHERE o.store = 'The Souled Store'");
+  const admin = await db.get("INSERT INTO users (email, handle, password_hash, created_at) VALUES (?, ?, '', ?) RETURNING id", 'ops@sharedeals.in', 'deals_ops', Date.now());
+  // A person expires it, the way a moderator or the deals run does.
+  await db.run('UPDATE deals SET expired_at = ?, expired_by = ? WHERE id = ?', clock + 70 * DAY, admin.id, deal.id);
+
+  // The crawl finds the same product again, cheaper: the price is kept current, the deal stays dead.
+  pricing['green-sneakers'] = { price: 2199, spl_price: 0, mrp: 3999 };
+  const s1 = (await c.runOnce({ force: true, now: clock + 71 * DAY })).souledstore;
+  const after = await db.get('SELECT expired_at, expired_by FROM deals WHERE id = ?', deal.id);
+  assert.ok(after.expired_at, 'still expired');
+  assert.equal(after.expired_by, admin.id, 'still expired by the person who did it');
+  assert.ok(s1.skipped.expired_by_hand >= 1, 'reported as held by a person');
+  assert.equal((await db.get('SELECT price_cents FROM offers WHERE deal_id = ?', deal.id)).price_cents, 219900, 'the price is still kept current');
+
+  // And when its listing is gone, the crawl does not post the product as a fresh deal either.
+  await db.run("UPDATE offers SET status = 'removed' WHERE deal_id = ?", deal.id);
+  const s2 = (await c.runOnce({ force: true, now: clock + 72 * DAY })).souledstore;
+  assert.equal(s2.posted, 0);
+  assert.ok(s2.skipped.expired_by_hand >= 1);
+  assert.equal((await db.get("SELECT COUNT(*) AS n FROM deals WHERE title LIKE 'Souled: Green Ghost%'")).n, 1, 'no second deal for the same product');
+});
+
 test('the daily limit keeps the biggest discounts; the rest wait for another day', async () => {
   await db.run("DELETE FROM offers WHERE store = 'The Souled Store'");
   await db.run("DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)");
