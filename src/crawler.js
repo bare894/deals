@@ -402,20 +402,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         }
         continue;
       }
-      // No live listing for this product, but a person may have expired it on purpose. That stays final:
-      // the crawl must not bring the product back as a fresh deal either. Only an expiry the bot itself
-      // made (or none at all) leaves the product free to be posted again.
-      const expiredByHand = await db.get(
-        `SELECT d.id FROM deals d JOIN offers o ON o.deal_id = d.id
-          WHERE o.canonical_url_hash = ? AND d.status = 'active' AND d.expired_at IS NOT NULL
-            AND (d.expired_by IS NULL OR d.expired_by != ?)
-          ORDER BY d.expired_at DESC LIMIT 1`,
-        link.hash, botId,
-      );
-      if (expiredByHand) {
-        skip('expired_by_hand');
-        continue;
-      }
+
       if (!isDeal) {
         skip(item.inStock === false ? 'out_of_stock' : 'no_discount');
         continue;
@@ -490,6 +477,21 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       }
       if ((perKind.get(kind(item)) || 0) >= config.maxPerType) {
         skip('similar_today');
+        continue;
+      }
+      // No live listing for this product, but a person may have expired it on purpose. That stays final:
+      // the crawl must not bring the product back as a fresh deal either. Only an expiry the bot itself
+      // made (or none at all) leaves the product free to be posted again. Asked here, once per candidate
+      // about to be posted, rather than for every item in the catalogue.
+      const expiredByHand = await db.get(
+        `SELECT d.id FROM deals d JOIN offers o ON o.deal_id = d.id
+          WHERE o.canonical_url_hash = ? AND d.status = 'active' AND d.expired_at IS NOT NULL
+            AND (d.expired_by IS NULL OR d.expired_by != ?)
+          ORDER BY d.expired_at DESC LIMIT 1`,
+        link.hash, botId,
+      );
+      if (expiredByHand) {
+        skip('expired_by_hand');
         continue;
       }
       try {
