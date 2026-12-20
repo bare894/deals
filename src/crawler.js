@@ -249,6 +249,12 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
       }
       if (r.status === 404 || r.status === 410) throw new Error(`HTTP ${r.status}`);
       if (r.status !== 200) return;
+      // A retired product redirects to its category listing, which still answers 200. That is not a product
+      // page, so its link would be dead for a shopper the moment we post it: never post one.
+      if (r.finalUrl && !new URL(r.finalUrl).pathname.startsWith('/p/')) {
+        item.notAProductPage = true;
+        return;
+      }
       const offers = ldOfType(jsonLdNodes(r.body), 'Product')?.offers;
       const offer = [offers].flat()[0];
       if (!offer) return;
@@ -456,6 +462,10 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         } finally {
           await wait();
         }
+      }
+      if (item.notAProductPage) {
+        skip('listing_redirect');
+        continue;
       }
       if (item.inStock === false) {
         skip('out_of_stock');
