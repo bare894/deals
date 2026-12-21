@@ -123,3 +123,27 @@ test('without a stored token the scheduler falls back to the env var', async () 
   assert.equal(await monitorRefreshToken(null, { GOOGLE_REFRESH_TOKEN: 'env-token' }), 'env-token');
   assert.equal(await monitorRefreshToken(null, {}), '');
 });
+
+test('the short link builds Google\'s consent URL from the client this server holds', async () => {
+  const res = await fetch(`${base}/connect-monitor?as=owner%40t.test`, { redirect: 'manual' });
+  assert.equal(res.status, 302);
+  const to = new URL(res.headers.get('location'));
+  assert.equal(to.origin, 'https://accounts.google.com');
+  assert.equal(to.searchParams.get('client_id'), 'gid'); // the configured client, not one from the message
+  assert.equal(to.searchParams.get('redirect_uri'), `${base}/oauth-callback`);
+  assert.equal(to.searchParams.get('access_type'), 'offline');
+  assert.equal(to.searchParams.get('prompt'), 'consent');
+  assert.equal(to.searchParams.get('login_hint'), 'owner@t.test');
+  const scopes = String(to.searchParams.get('scope')).split(' ');
+  for (const s of ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/analytics.readonly', 'https://www.googleapis.com/auth/webmasters.readonly']) {
+    assert.ok(scopes.includes(s), `missing scope ${s}`);
+  }
+});
+
+test('the short link ignores anything that is not an email address in ?as=', async () => {
+  const res = await fetch(`${base}/connect-monitor?as=%3Cscript%3E`, { redirect: 'manual' });
+  assert.equal(res.status, 302);
+  assert.equal(new URL(res.headers.get('location')).searchParams.get('login_hint'), null);
+  const plain = await fetch(`${base}/connect-monitor`, { redirect: 'manual' });
+  assert.equal(plain.status, 302);
+});
