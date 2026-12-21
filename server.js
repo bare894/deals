@@ -39,7 +39,8 @@ const server = http.createServer(app).listen(port, () => {
 });
 
 // SEO monitor jobs on an IST schedule (scripts/seo-monitor.mjs); only when SEO_MONITOR_CRON=1.
-startMonitorCron();
+// The database is passed so a consent completed at /oauth-callback supplies the refresh token.
+startMonitorCron({ db });
 
 // Railway sends SIGTERM on redeploy: finish in-flight requests, then close the pool.
 for (const sig of ['SIGTERM', 'SIGINT']) {
