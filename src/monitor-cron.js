@@ -2,7 +2,8 @@
 // schedule, inside the app process on Railway (approved by the user, 7 Dec 2026).
 // GitHub's cron fired 7+ hours late for days and skipped the weekly crawl, so the
 // Actions workflow is now a manual backup only. Enabled only when SEO_MONITOR_CRON=1;
-// the three GOOGLE_* env vars must be set (same values as the Actions secrets).
+// the three GOOGLE_* env vars must be set (same values as the Actions secrets), and a
+// refresh token stored by the consent flow (src/google-consent.js) takes precedence.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,25 +36,46 @@ export function dueJobsAt({ date, hh, mm, dow }, lastRun = {}) {
     .map((j) => j.name);
 }
 
-export function startMonitorCron({ log = console.log, spawnFn = spawn, intervalMs = 30_000 } = {}) {
+/**
+ * The refresh token a job should use: the one a completed consent stored in the database, else the
+ * env var. A database from before migration 18, or with no row yet, simply falls through.
+ */
+export async function monitorRefreshToken(db, env = process.env) {
+  if (db) {
+    try {
+      const row = await db.get('SELECT refresh_token FROM seo_monitor_cred WHERE id = 1');
+      if (row?.refresh_token) return row.refresh_token;
+    } catch {
+      /* no such table yet: keep using the env var */
+    }
+  }
+  return env.GOOGLE_REFRESH_TOKEN || '';
+}
+
+export function startMonitorCron({ log = console.log, spawnFn = spawn, intervalMs = 30_000, db = null } = {}) {
   if (process.env.SEO_MONITOR_CRON !== '1') return null;
-  const missing = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN'].filter((k) => !process.env[k]);
-  if (missing.length) {
-    log(`[monitor] SEO_MONITOR_CRON=1 but env is missing ${missing.join(', ')} - scheduler not started`);
+  const missing = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'].filter((k) => !process.env[k]);
+  if (missing.length || (!db && !process.env.GOOGLE_REFRESH_TOKEN)) {
+    log(`[monitor] SEO_MONITOR_CRON=1 but env is missing ${[...missing, ...(db || process.env.GOOGLE_REFRESH_TOKEN ? [] : ['GOOGLE_REFRESH_TOKEN'])].join(', ')} - scheduler not started`);
     return null;
   }
   const lastRun = {};
-  const run = (name) => {
+  const run = async (name) => {
     lastRun[name] = istParts().date; // mark at start so slow jobs never overlap
     log(`[monitor] starting ${name}`);
-    const child = spawnFn(process.execPath, [path.join(root, 'scripts', 'seo-monitor.mjs'), name], { cwd: root, env: process.env });
+    // A consent completed at /oauth-callback lands in the database; it wins over the env var, so a
+    // fresh token takes effect on the next job without touching Railway variables.
+    const refreshToken = await monitorRefreshToken(db, process.env);
+    const child = spawnFn(process.execPath, [path.join(root, 'scripts', 'seo-monitor.mjs'), name], {
+      cwd: root, env: refreshToken ? { ...process.env, GOOGLE_REFRESH_TOKEN: refreshToken } : process.env,
+    });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
     child.on('error', (e) => log(`[monitor] ${name} failed to start: ${e.message}`));
     child.on('close', (code) => log(`[monitor] ${name} exited ${code}${out.trim() ? `: ${out.trim().slice(-300)}` : ''}`));
   };
-  const tick = () => { for (const name of dueJobsAt(istParts(), lastRun)) run(name); };
+  const tick = () => { for (const name of dueJobsAt(istParts(), lastRun)) run(name).catch((e) => log(`[monitor] ${name} could not start: ${e.message}`)); };
   tick();
   const timer = setInterval(tick, intervalMs);
   timer.unref();
