@@ -20,7 +20,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
-import { CONSENT_PATH, createGoogleConsent } from './google-consent.js';
+import { CONSENT_PATH, CONSENT_START_PATH, createGoogleConsent } from './google-consent.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
 import { isBot } from './bots.js';
@@ -331,6 +331,7 @@ export function createApp({
       if (pathname !== '/' && (await serveStatic(req, res, pathname))) return;
 
       if (pathname === `/${INDEXNOW_KEY}.txt`) return send(res, 200, INDEXNOW_KEY, { 'content-type': 'text/plain; charset=utf-8' });
+      if (pathname === CONSENT_START_PATH) return googleConsent.start(req, res, url, send);
       if (pathname === CONSENT_PATH) return googleConsent.handle(req, res, url, send);
       if (pathname === '/robots.txt') return send(res, 200, seo.robots(baseUrl(req)), { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' });
       if (pathname === '/sitemap.xml') return send(res, 200, await seo.sitemap(baseUrl(req)), { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' });
