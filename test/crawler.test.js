@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, cleanTitle, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, cleanTitle, detailsFor, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -263,7 +263,7 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
   );
   assert.equal(drafted.details_source, 'crawler');
-  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
+  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
   assert.doesNotMatch(drafted.details, /₹|77,499|77499/, 'no price in the drafted text');
 });
 
@@ -342,6 +342,64 @@ test('shortTitle drops the spec dump at the first pipe, bracket or slash', () =>
   assert.equal(shortTitle('TV (32 inch)'), 'TV (32 inch)', 'a cut too short to mean anything keeps the whole title');
   const long = shortTitle('Prestige Induction Cooktop With Feather Touch Control And Automatic Voltage Regulator Extra Words Here');
   assert.ok(long.length <= 70 && !long.endsWith(' '), long);
+});
+
+test('shortTitle keeps the detail that tells two products of one model line apart', () => {
+  // Vijay titles put the variant in brackets and the specs after a pipe. Cutting at either one made
+  // a 64GB phone and a 128GB phone read the same, and the same description went up twice.
+  const a = shortTitle('OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery');
+  const b = shortTitle('OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery');
+  assert.notEqual(a, b);
+  assert.match(a, /128GB/);
+  assert.match(b, /64GB/);
+  // A whole segment after the pipe is kept while it fits, because it is what separates the variants.
+  const lg1 = shortTitle('LG 28 Litres Convection Microwave Oven | 331 Auto Cook Menu | Air Fry | Charcoal Heater');
+  const lg2 = shortTitle('LG 28 Litres Convection Microwave Oven | Quartz Heater | Health Plus Menu | Steel Cavity');
+  assert.notEqual(lg1, lg2);
+  assert.match(lg1, /\| 331 Auto Cook Menu/);
+  assert.match(lg2, /\| Quartz Heater/);
+  const vivo1 = shortTitle('vivo V80 5G (8GB RAM, 512GB Storage) | Snapdragon 7 Gen 4 | 7200mAh Battery');
+  const vivo2 = shortTitle('vivo V80 5G (8GB RAM, 128GB Storage) | Snapdragon 7 Gen 4 | 7200mAh Battery');
+  assert.notEqual(vivo1, vivo2);
+});
+
+test('draftDetails never writes the same description for two different products', () => {
+  const pairs = [
+    ['OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex', 'OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex'],
+    ['LG 28 Litres Convection Microwave Oven | 331 Auto Cook Menu | Air Fry', 'LG 28 Litres Convection Microwave Oven | Quartz Heater | Health Plus Menu'],
+    ['vivo V80 5G (8GB RAM, 512GB Storage) | Snapdragon 7 Gen 4', 'vivo V80 5G (8GB RAM, 128GB Storage) | Snapdragon 7 Gen 4'],
+    ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB | 15.6 inch | Windows 11', 'Lenovo IdeaPad Slim 3 Laptop 8GB/256GB | 15.6 inch | Windows 11'],
+  ];
+  for (const [t1, t2] of pairs) {
+    const d1 = draftDetails({ title: t1, store: 'Vijay Sales', category: 'Electronics' });
+    const d2 = draftDetails({ title: t2, store: 'Vijay Sales', category: 'Electronics' });
+    assert.notEqual(d1, d2, `${t1} and ${t2} share a description`);
+  }
+  // A pair that only separates past 70 characters (the colour is at the end) cannot be told apart by
+  // the plain draft; the longer clip does it, which is what detailsFor falls back to.
+  const fan = (colour) => `Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, ${colour}`;
+  assert.notEqual(
+    draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 }),
+    draftDetails({ title: fan('Brown'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 }),
+  );
+});
+
+test('detailsFor grows the clip when the plain draft is already on the site', async () => {
+  const user = await db.get('SELECT id FROM users LIMIT 1');
+  const addDeal = (details) => db.run('INSERT INTO deals (submitted_by, title, details, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', user.id, 'existing', details, Date.now(), Date.now());
+  // A pair that only separates past 70 characters: the colour is at the end of the title.
+  const fan = (colour) => `Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, ${colour}`;
+  const at70 = draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' });
+  const at110 = draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 });
+  assert.notEqual(at70, at110, 'the longer clip carries the colour');
+  const before = (await db.get('SELECT COUNT(*) AS n FROM deals')).n;
+  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), at70);
+  await addDeal(at70);
+  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), at110, 'the taken draft is not repeated');
+  await addDeal(at110);
+  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), '', 'a candidate that still repeats is posted without a description');
+  await db.run("DELETE FROM deals WHERE title = 'existing'");
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM deals')).n, before);
 });
 
 test('cleanTitle strips the store tail a page title arrives with, and nothing else', () => {
