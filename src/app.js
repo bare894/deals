@@ -20,6 +20,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { createOAuth, oauthConfigFromEnv } from './oauth.js';
+import { CONSENT_PATH, createGoogleConsent } from './google-consent.js';
 import { amazonTagFromEnv } from './affiliate.js';
 import { createBlocklist } from './blocklist.js';
 import { isBot } from './bots.js';
@@ -34,6 +35,7 @@ const HOUR = 60 * MIN;
 const RATE_LIMITS = {
   register: [5, HOUR],
   login: [20, 15 * MIN],
+  googleConsent: [20, HOUR],
   submit: [15, HOUR],
   scrape: [40, 10 * MIN],
   vote: [120, 10 * MIN],
@@ -83,6 +85,7 @@ export function createApp({
   approvedStores = APPROVED_STORES,
   amazonTag = amazonTagFromEnv(),
   oauthFetch,
+  consentFetch,
   // Only the live site pings search engines; tests and local runs never do.
   indexNow: indexNowEnabled = process.env.NODE_ENV === 'production',
   mailer = mailerFromEnv(),
@@ -108,6 +111,7 @@ export function createApp({
   const rateLimit = makeRateLimiter(RATE_LIMITS, rateLimits);
   const notifySignup = signupNotifier({ mailer, to: signupNotifyEmail });
   const oauth = createOAuth({ db, config: oauthConfig, secureCookies, baseUrl: (req) => baseUrl(req), rateLimit, fetchImpl: oauthFetch, onSignup: notifySignup });
+  const googleConsent = createGoogleConsent({ db, config: oauthConfig, baseUrl: (req) => baseUrl(req), rateLimit, fetchImpl: consentFetch || fetch });
   const seo = createSeo({ db, repo });
   const push = createPush({ db, repo, env: pushEnv, ...(pushFetch ? { fetchImpl: pushFetch } : {}) });
   const indexNow = createIndexNow({ db, baseUrl: (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), enabled: indexNowEnabled });
@@ -327,12 +331,7 @@ export function createApp({
       if (pathname !== '/' && (await serveStatic(req, res, pathname))) return;
 
       if (pathname === `/${INDEXNOW_KEY}.txt`) return send(res, 200, INDEXNOW_KEY, { 'content-type': 'text/plain; charset=utf-8' });
-      if (pathname === '/oauth-callback') {
-        // Shows the one-time Google consent code so it can be copied (used once, for the SEO monitor setup).
-        const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').replace(/[^A-Za-z0-9._\/-]/g, '');
-        const html = '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Authorisation code</title><body style="font-family:sans-serif;padding:24px"><p>' + (code ? 'Copy this code and send it back:' : 'No code in this link.') + '</p><pre style="white-space:pre-wrap;word-break:break-all;font-size:16px">' + code + '</pre></body>';
-        return send(res, 200, html, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
-      }
+      if (pathname === CONSENT_PATH) return googleConsent.handle(req, res, url, send);
       if (pathname === '/robots.txt') return send(res, 200, seo.robots(baseUrl(req)), { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' });
       if (pathname === '/sitemap.xml') return send(res, 200, await seo.sitemap(baseUrl(req)), { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' });
       if (path.extname(pathname)) return send(res, 404, 'Not found', { 'content-type': 'text/plain' });
@@ -366,4 +365,4 @@ export function createApp({
       return send(res, 500, { error: 'Something went wrong' });
     }
   };
-      }
+}
