@@ -15,6 +15,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { HttpError, clientIp, escapeHtml } from './http.js';
 
 export const CONSENT_PATH = '/oauth-callback';
+// The link a person is given: short enough to survive a chat app, and it builds the Google URL here,
+// so the client id never travels through a message where a character can be lost.
+export const CONSENT_START_PATH = '/connect-monitor';
+const SCOPES = [
+  'openid',
+  'email',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/analytics.readonly',
+  'https://www.googleapis.com/auth/webmasters.readonly',
+];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -42,6 +52,23 @@ export function emailFromIdToken(idToken) {
     return null;
   }
 }
+
+/** The Google consent screen for the monitor, built from the client this server actually holds. */
+export function authorizeUrl({ clientId, redirectUri, loginHint = '' }) {
+  const q = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: SCOPES.join(' '),
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+  });
+  if (loginHint) q.set('login_hint', loginHint);
+  return `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
+}
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
 
 const istTime = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
 
@@ -94,6 +121,24 @@ export function createGoogleConsent({
       refreshToken, email || null, scopes || null, Date.now(),
     );
     return prev?.account_email || null;
+  }
+
+  /** GET /connect-monitor: sends the browser to Google's consent screen for this monitor. */
+  function start(req, res, url, send) {
+    const html = (status, title, lines) =>
+      send(res, status, page(title, lines), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+    const google = config.google;
+    if (!google?.clientId || !google?.clientSecret) {
+      return html(500, 'Not configured', ['The Google client is not configured on this server, so there is nothing to connect yet.']);
+    }
+    // ?as=someone@example.com only preselects the account on Google's screen, so the wrong one is not
+    // picked by accident. Anything that is not an email address is ignored.
+    const as = String(url.searchParams.get('as') || '').trim();
+    const loginHint = EMAIL_RE.test(as) ? as : '';
+    return send(res, 302, '', {
+      location: authorizeUrl({ clientId: google.clientId, redirectUri: redirectUri(req), loginHint }),
+      'cache-control': 'no-store',
+    });
   }
 
   async function handle(req, res, url, send) {
@@ -157,5 +202,5 @@ export function createGoogleConsent({
     return html(200, 'SEO monitor connected', lines);
   }
 
-  return { handle, redirectUri, canOpenSheet };
+  return { handle, start, redirectUri, canOpenSheet };
 }
