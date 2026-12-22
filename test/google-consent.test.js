@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, ensureCategories, resetDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { emailFromIdToken, monitorSheetId } from '../src/google-consent.js';
+import { createSession } from '../src/auth.js';
 import { monitorRefreshToken } from '../src/monitor-cron.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,4 +147,42 @@ test('the short link ignores anything that is not an email address in ?as=', asy
   assert.equal(new URL(res.headers.get('location')).searchParams.get('login_hint'), null);
   const plain = await fetch(`${base}/connect-monitor`, { redirect: 'manual' });
   assert.equal(plain.status, 302);
+});
+
+test('every visit to the link and the callback leaves one line saying what happened', async () => {
+  const events = () => db.all('SELECT outcome, account_email, detail FROM google_consent_log ORDER BY id');
+  await db.run('DELETE FROM google_consent_log');
+
+  await fetch(`${base}/connect-monitor?as=owner%40t.test`, { redirect: 'manual' });
+  let rows = await events();
+  assert.deepEqual(rows.map((r) => r.outcome), ['link_opened']);
+  assert.equal(rows[0].account_email, 'owner@t.test');
+
+  await consent('');
+  tokenReply = { status: 400, body: { error: 'invalid_grant' } };
+  await consent('?code=bad');
+  tokenReply = { status: 200, body: { access_token: 'at', refresh_token: 'rt-log', id_token: idToken('someone.else@t.test') } };
+  sheetStatus = 403;
+  await consent('?code=wrong');
+  tokenReply = { status: 200, body: { access_token: 'at', refresh_token: 'rt-log2', id_token: idToken('owner@t.test') } };
+  sheetStatus = 200;
+  await consent('?code=good');
+
+  rows = await events();
+  assert.deepEqual(rows.map((r) => r.outcome), ['link_opened', 'no_code', 'exchange_failed', 'wrong_account', 'connected']);
+  assert.equal(rows[2].detail, 'invalid_grant');
+  assert.equal(rows[3].account_email, 'someone.else@t.test');
+  assert.equal(rows[4].account_email, 'owner@t.test');
+});
+
+test('an admin can read the connection and the log', async () => {
+  const admin = await db.get("INSERT INTO users (email, handle, password_hash, role, created_at) VALUES (?, ?, '', 'admin', ?) RETURNING id", 'boss@t.test', 'boss', Date.now());
+  const { token } = await createSession(db, admin.id);
+  const res = await fetch(`${base}/api/admin/google-consent`, { headers: { cookie: `sid=${token}` } });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.connected.account, 'owner@t.test');
+  assert.ok(body.events.length >= 5);
+  assert.equal(body.events[0].outcome, 'connected');
+  await db.run('DELETE FROM users WHERE id = ?', admin.id);
 });
