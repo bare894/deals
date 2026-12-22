@@ -112,6 +112,22 @@ export function createGoogleConsent({
     }
   }
 
+  /**
+   * One line per visit to the link and the callback: which page was reached and what it answered.
+   * Best effort, because a log write must never be the reason a consent page fails.
+   */
+  async function note(outcome, { email = null, detail = null } = {}) {
+    try {
+      await db.run(
+        'INSERT INTO google_consent_log (at, outcome, account_email, detail) VALUES (?, ?, ?, ?)',
+        Date.now(), outcome, email || null, detail ? String(detail).slice(0, 200) : null,
+      );
+      await db.run('DELETE FROM google_consent_log WHERE at < ?', Date.now() - 90 * 864e5);
+    } catch {
+      /* never let the record break the page */
+    }
+  }
+
   async function save({ refreshToken, email, scopes }) {
     const prev = await db.get('SELECT account_email FROM seo_monitor_cred WHERE id = 1').catch(() => undefined);
     await db.run(
@@ -124,17 +140,19 @@ export function createGoogleConsent({
   }
 
   /** GET /connect-monitor: sends the browser to Google's consent screen for this monitor. */
-  function start(req, res, url, send) {
+  async function start(req, res, url, send) {
     const html = (status, title, lines) =>
       send(res, status, page(title, lines), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
     const google = config.google;
     if (!google?.clientId || !google?.clientSecret) {
+      await note('link_opened_not_configured');
       return html(500, 'Not configured', ['The Google client is not configured on this server, so there is nothing to connect yet.']);
     }
     // ?as=someone@example.com only preselects the account on Google's screen, so the wrong one is not
     // picked by accident. Anything that is not an email address is ignored.
     const as = String(url.searchParams.get('as') || '').trim();
     const loginHint = EMAIL_RE.test(as) ? as : '';
+    await note('link_opened', { email: loginHint || null });
     return send(res, 302, '', {
       location: authorizeUrl({ clientId: google.clientId, redirectUri: redirectUri(req), loginHint }),
       'cache-control': 'no-store',
@@ -147,18 +165,23 @@ export function createGoogleConsent({
     const refused = String(url.searchParams.get('error') || '').replace(/[^A-Za-z0-9._-]/g, '');
     const code = String(url.searchParams.get('code') || '').replace(/[^A-Za-z0-9._/-]/g, '');
     if (!code) {
+      await note(refused ? 'cancelled' : 'no_code', { detail: refused || null });
       return html(200, 'Authorisation code', refused
         ? [`Google returned: ${refused}`, 'Nothing was saved, so the monitor keeps using the token it already had.']
         : ['No code in this link.', 'Nothing was saved, so the monitor keeps using the token it already had.']);
     }
     const google = config.google;
     if (!google?.clientId || !google?.clientSecret) {
+      await note('callback_not_configured');
       return html(500, 'Not configured', ['The Google client is not configured on this server, so the code could not be exchanged.']);
     }
     try {
       rateLimit('googleConsent', clientIp(req));
     } catch (err) {
-      if (err instanceof HttpError) return html(429, 'Too many tries', ['Wait a few minutes, then open the consent link again.']);
+      if (err instanceof HttpError) {
+        await note('rate_limited');
+        return html(429, 'Too many tries', ['Wait a few minutes, then open the consent link again.']);
+      }
       throw err;
     }
 
@@ -173,6 +196,7 @@ export function createGoogleConsent({
     const refreshToken = tok.body?.refresh_token;
     if (!tok.ok || !refreshToken) {
       log(`[google-consent] exchange failed: ${tok.status} ${JSON.stringify(tok.body?.error || tok.body).slice(0, 200)}`);
+      await note('exchange_failed', { detail: String(tok.body?.error || tok.status) });
       return html(400, 'Could not connect', [
         `Google did not issue a token (${String(tok.body?.error || tok.status).replace(/[^A-Za-z0-9._-]/g, '')}).`,
         'Nothing was saved. Open the consent link again to retry; codes are single use and expire in about ten minutes.',
@@ -187,6 +211,7 @@ export function createGoogleConsent({
 
     if (!(await canOpenSheet(tok.body.access_token))) {
       log(`[google-consent] refused: ${email || 'unknown account'} cannot open sheet ${sheetId || '(none)'}`);
+      await note('wrong_account', { email });
       return html(403, 'Wrong Google account', [
         `This consent was granted on ${email || 'an account that could not be identified'}, which cannot open the SEO monitor's sheet.`,
         'Nothing was saved and the monitor keeps the token it already had. Open the consent link again and pick the account that owns the sheet.',
@@ -194,6 +219,7 @@ export function createGoogleConsent({
     }
 
     const previous = await save({ refreshToken, email, scopes: tok.body.scope });
+    await note('connected', { email });
     const lines = [
       `The SEO monitor is connected as ${email || 'the account you approved'}.`,
       `Saved ${istTime(Date.now())} IST. It starts using this the next time a job runs, and today's missing days can be backfilled from the next run.`,
