@@ -29,6 +29,16 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
     return { started: true };
   });
 
+  // The SEO monitor's Google connection: which account it holds, and every visit to the consent link
+  // and callback with the page that answered (src/google-consent.js, migration 19).
+  route('GET', '/api/admin/google-consent', ADMIN, async () => {
+    const cred = await db.get('SELECT account_email, scopes, updated_at FROM seo_monitor_cred WHERE id = 1').catch(() => null);
+    const events = await db
+      .all('SELECT at, outcome, account_email, detail FROM google_consent_log ORDER BY at DESC, id DESC LIMIT 25')
+      .catch(() => []);
+    return { connected: cred ? { account: cred.account_email, scopes: cred.scopes, at: cred.updated_at } : null, events };
+  });
+
   route('GET', '/api/admin/summary', MOD, async () => {
     const r = await db.get(
       `SELECT (SELECT COUNT(DISTINCT (target_type, target_id)) FROM reports WHERE status = 'open') AS open_reports,
