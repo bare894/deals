@@ -76,6 +76,7 @@ export async function validateDealBody(db, body) {
     details: str(body.details, 'Details', { max: 5000 }),
     gtin,
     mpn: str(body.mpn, 'MPN', { max: 64 }) || null,
+    brand: str(body.brand, 'Brand', { max: 80 }) || null,
   };
 }
 
