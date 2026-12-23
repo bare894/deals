@@ -369,6 +369,24 @@ test('draftDetails uses only the title it is given, cleaned and tidied', () => {
   assert.ok(draftDetails({ title: 'x'.repeat(400) }).length <= 200, 'capped at the title limit');
 });
 
+test('the 20% floor holds when posting: a thinner discount never goes up', async () => {
+  // plain-tee carries no discount in the other tests, so it is still free to post here.
+  const pricing = { 'plain-tee': { price: 820, spl_price: 0, mrp: 1000 } }; // 18% off
+  const ss = souledFetch(pricing);
+  const c = crawler([souledStoreSource({ fetch: ss.fetch })]);
+  const thin = await c.runOnce({ force: true, now: clock + 90 * DAY });
+  assert.equal(thin.souledstore.skipped.below_floor, 1, 'the 18% candidate is held back');
+  assert.equal(thin.souledstore.posted, 0);
+  assert.ok(!(await botDeals()).some((d) => d.title === 'Solids: Black Oversized T-Shirt'));
+
+  // Exactly 20% is allowed through.
+  pricing['plain-tee'] = { price: 800, spl_price: 0, mrp: 1000 };
+  const edge = await c.runOnce({ force: true, now: clock + 91 * DAY });
+  assert.equal(edge.souledstore.skipped.below_floor, undefined, 'nothing else is held for the floor');
+  assert.equal(edge.souledstore.posted, 1, 'the 20% one is posted');
+  assert.ok((await botDeals()).some((d) => d.title === 'Solids: Black Oversized T-Shirt'));
+});
+
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
   assert.equal(crawlerConfigFromEnv({}).maxDiscount, 0.65);
   assert.equal(crawlerConfigFromEnv({ CRAWLER_MAX_DISCOUNT: '0.5' }).maxDiscount, 0.5);
