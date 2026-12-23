@@ -151,63 +151,28 @@ export function cleanTitle(title) {
 }
 
 /**
- * The part of a store's title a person would actually say. The product name comes first; what follows
- * a pipe is spec dump ("| 1500 Cubic Meters per hour"), but it also often carries the one detail that
- * tells two products apart ("| 331 Auto Cook Menu" against "| Quartz Heater"), so whole pipe segments
- * are kept while they fit and dropped once they don't. Brackets stay with the name for the same reason:
- * "(4GB RAM, 64GB Storage)" and "(4GB RAM, 128GB Storage)" are different phones. A trailing bare part
- * number ("(P230729)") is not something to say aloud and goes.
+ * The description a crawled deal is posted with: the product's own full name, with the store's
+ * marketing tail stripped and the spacing tidied. Nothing else.
+ *
+ * It used to be "<name> is listed on X in the Y category. Prices and availability change often...",
+ * which put one sentence on hundreds of pages and cut the name off at 70 characters. The 23 Dec audit
+ * found 625 of 1024 deals carrying that sentence and 153 with the name cut mid-title. A full name is
+ * unique per product and reads like a name rather than a template. `detailsSource` still marks it as
+ * drafted, so a person's own writing is never mistaken for it.
  */
-export function shortTitle(title, max = 70) {
-  let full = String(title || '').trim().replace(/\s+/g, ' ');
-  if (!full) return '';
-  full = full.replace(/\s*\([A-Z0-9][A-Z0-9._/-]{2,}\)\s*$/i, '').trim();
-  const segments = full.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
-  let out = segments.shift() || full;
-  for (const seg of segments) {
-    if (out.length + 3 + seg.length > max) break;
-    out = `${out} | ${seg}`;
-  }
-  if (out.length > max) {
-    const clipped = out.slice(0, max);
-    const atSpace = clipped.lastIndexOf(' ');
-    out = atSpace > 20 ? clipped.slice(0, atSpace) : clipped;
-  }
-  // A bracket the clip left open takes the rest of the text with it.
-  const open = out.lastIndexOf('(');
-  if (open > 0 && !out.slice(open).includes(')')) out = out.slice(0, open);
-  return out.replace(/[\s,;:.\-|/&]+$/, '');
+export function draftDetails({ title }) {
+  return cleanTitle(String(title || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 /**
- * The description a crawled deal is posted with. Written only from what we already hold (title,
- * store, category) and never from the price, so it cannot state a price that goes stale or invent a
- * spec or a claim. `detailsSource` marks it as drafted, so a person's writing is never confused with it.
+ * The drafted description for a product, unless a deal already carries exactly that text (two
+ * listings of the same product would otherwise share one). A repeat is posted with no description
+ * rather than with a copy.
  */
-export function draftDetails({ title, store, category, max = 70 }) {
-  const t = shortTitle(title, max);
-  if (!t) return '';
-  const s = String(store || '').trim();
-  const c = String(category || '').trim();
-  const listed = s && c ? `is listed on ${s} in the ${c} category` : s ? `is listed on ${s}` : c ? `is listed in the ${c} category` : 'is listed on ShareDeals';
-  // "check the The Souled Store page" reads wrong; a name that already starts with "The" takes no article.
-  const check = s ? `check ${/^the\s/i.test(s) ? s : `the ${s}`} page for the current price` : 'check the store page for the current price';
-  return `${t} ${listed}. Prices and availability change often, so ${check} before you buy.`;
-}
-
-/**
- * A drafted description that no deal on the site already carries. Two products in one model line can
- * open with the same words (a phone's 64GB and 128GB versions), and a repeated description is a
- * duplicate page; so the clip grows until the text is different, and a candidate that still repeats
- * after that is posted without one rather than with a copy.
- */
-export async function detailsFor(db, { title, store, category, limits = [70, 110, 150] }) {
-  for (const max of limits) {
-    const text = draftDetails({ title, store, category, max });
-    if (!text) return '';
-    if (!(await db.get('SELECT 1 FROM deals WHERE details = ? LIMIT 1', text))) return text;
-  }
-  return '';
+export async function detailsFor(db, { title }) {
+  const text = draftDetails({ title });
+  if (!text) return '';
+  return (await db.get('SELECT 1 FROM deals WHERE details = ? LIMIT 1', text)) ? '' : text;
 }
 
 /**
@@ -535,7 +500,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         // A store's own page title can still carry its marketing tail; it never reaches the site.
         const title = cleanTitle(item.title);
         // Posted with a drafted description, so the backlog of pages without one stops growing.
-        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title, store: storeName, category: cat }) });
+        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title }) });
         deal.detailsSource = 'crawler';
         const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: storeName });
         await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
