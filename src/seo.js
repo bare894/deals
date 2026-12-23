@@ -378,6 +378,7 @@ export function createSeo({ db, repo }) {
       ...(realImage(base, d) ? { image: [realImage(base, d)] } : {}),
       description: (d.details || productDescription(d)).slice(0, 5000),
       ...(d.category ? { category: d.category.name } : {}),
+      ...(d.brand ? { brand: { '@type': 'Brand', name: d.brand } } : {}),
       ...(d.gtin ? { gtin: d.gtin } : {}),
       ...(d.mpn ? { mpn: d.mpn } : {}),
       offers: offers
