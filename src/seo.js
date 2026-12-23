@@ -33,6 +33,14 @@ const esc = escapeHtml;
 const priceText = (d) => (d.price === 0 ? 'FREE' : d.price != null ? inr(d.price) : '');
 const ld = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
 
+/**
+ * How long a listed price is presented as valid (Offer.priceValidUntil). The crawler re-checks
+ * prices daily and expires deals whose discount no longer clears the floor, so a week is the
+ * conservative outer bound rather than a promise about the store's own sale end date.
+ */
+const PRICE_VALID_DAYS = 7;
+const priceValidUntil = () => new Date(Date.now() + PRICE_VALID_DAYS * 86_400_000).toISOString().slice(0, 10);
+
 function dealDescription(d) {
   const price = priceText(d);
   return [
@@ -361,6 +369,8 @@ export function createSeo({ db, repo }) {
     ].filter(Boolean);
     const moreLinksHtml = moreLinks.length ? `<p class="more-links">${moreLinks.join(' · ')}</p>` : '';
     const crumbs = [['Home', '/'], d.category ? [d.category.name, `/c/${d.category.slug}`] : ['All deals', '/deals'], [d.title, dealPath(d)]];
+    // Display units, refurbs and open-box stock are not new, so no condition is claimed for them.
+    const notNew = /(store display unit|refurb|renewed|open box|pre-?owned|second hand)/i.test(d.title);
     const product = {
       '@context': 'https://schema.org',
       '@type': 'Product',
@@ -377,8 +387,10 @@ export function createSeo({ db, repo }) {
           url,
           price: o.price.toFixed(2),
           priceCurrency: 'INR',
+          // Omitted on expired deals: a SoldOut offer has no price left to be valid until.
+          ...(d.expired ? {} : { priceValidUntil: priceValidUntil() }),
           availability: d.expired ? 'https://schema.org/SoldOut' : 'https://schema.org/InStock',
-          itemCondition: 'https://schema.org/NewCondition',
+          ...(notNew ? {} : { itemCondition: 'https://schema.org/NewCondition' }),
           seller: { '@type': 'Organization', name: o.store },
         })),
     };
