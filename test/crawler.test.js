@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, cleanTitle, detailsFor, draftDetails, shortTitle, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, cleanTitle, detailsFor, draftDetails, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -263,7 +263,7 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
   );
   assert.equal(drafted.details_source, 'crawler');
-  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
+  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'the description is the product name itself');
   assert.doesNotMatch(drafted.details, /₹|77,499|77499/, 'no price in the drafted text');
 });
 
@@ -334,122 +334,39 @@ test('Vijay Sales: spending the page budget is reported as page_budget, not as t
   assert.equal(stats.vijaysales.skipped.page_budget, 6, 'four pages (one post cap times four), then the rest are skipped');
 });
 
-test('shortTitle drops the spec dump at the first pipe, bracket or slash', () => {
-  assert.equal(shortTitle('Elica 60cm Filterless Auto Clean Kitchen Chimney | 1500 Cubic Meters per hour Suction | BLDC'), 'Elica 60cm Filterless Auto Clean Kitchen Chimney');
-  assert.equal(shortTitle('Acer Aspire 15 Thin and Light Laptop (AMD Ryzen 3 3200U/ 8GB RAM/ 512GB SSD/ Windows 11) UN.38BSI.004'), 'Acer Aspire 15 Thin and Light Laptop');
-  assert.equal(shortTitle('boAt Aavante Bar A2060 (P230729)'), 'boAt Aavante Bar A2060');
-  assert.equal(shortTitle('Solids: Redline Men Oversized Pullovers'), 'Solids: Redline Men Oversized Pullovers', 'a title with no break is kept');
-  assert.equal(shortTitle('TV (32 inch)'), 'TV (32 inch)', 'a cut too short to mean anything keeps the whole title');
-  const long = shortTitle('Prestige Induction Cooktop With Feather Touch Control And Automatic Voltage Regulator Extra Words Here');
-  assert.ok(long.length <= 70 && !long.endsWith(' '), long);
-});
-
-test('shortTitle keeps the detail that tells two products of one model line apart', () => {
-  // Vijay titles put the variant in brackets and the specs after a pipe. Cutting at either one made
-  // a 64GB phone and a 128GB phone read the same, and the same description went up twice.
-  const a = shortTitle('OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery');
-  const b = shortTitle('OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery');
-  assert.notEqual(a, b);
-  assert.match(a, /128GB/);
-  assert.match(b, /64GB/);
-  // A whole segment after the pipe is kept while it fits, because it is what separates the variants.
-  const lg1 = shortTitle('LG 28 Litres Convection Microwave Oven | 331 Auto Cook Menu | Air Fry | Charcoal Heater');
-  const lg2 = shortTitle('LG 28 Litres Convection Microwave Oven | Quartz Heater | Health Plus Menu | Steel Cavity');
-  assert.notEqual(lg1, lg2);
-  assert.match(lg1, /\| 331 Auto Cook Menu/);
-  assert.match(lg2, /\| Quartz Heater/);
-  const vivo1 = shortTitle('vivo V80 5G (8GB RAM, 512GB Storage) | Snapdragon 7 Gen 4 | 7200mAh Battery');
-  const vivo2 = shortTitle('vivo V80 5G (8GB RAM, 128GB Storage) | Snapdragon 7 Gen 4 | 7200mAh Battery');
-  assert.notEqual(vivo1, vivo2);
-});
-
-test('draftDetails never writes the same description for two different products', () => {
-  const pairs = [
-    ['OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex', 'OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex'],
-    ['LG 28 Litres Convection Microwave Oven | 331 Auto Cook Menu | Air Fry', 'LG 28 Litres Convection Microwave Oven | Quartz Heater | Health Plus Menu'],
-    ['vivo V80 5G (8GB RAM, 512GB Storage) | Snapdragon 7 Gen 4', 'vivo V80 5G (8GB RAM, 128GB Storage) | Snapdragon 7 Gen 4'],
-    ['Lenovo IdeaPad Slim 3 Laptop 8GB/512GB | 15.6 inch | Windows 11', 'Lenovo IdeaPad Slim 3 Laptop 8GB/256GB | 15.6 inch | Windows 11'],
-  ];
-  for (const [t1, t2] of pairs) {
-    const d1 = draftDetails({ title: t1, store: 'Vijay Sales', category: 'Electronics' });
-    const d2 = draftDetails({ title: t2, store: 'Vijay Sales', category: 'Electronics' });
-    assert.notEqual(d1, d2, `${t1} and ${t2} share a description`);
+test('draftDetails is the full product name, never a template and never cut mid-title', () => {
+  const t1 = 'OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery | 13MP AI Camera';
+  const t2 = 'OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery | 13MP AI Camera';
+  const d1 = draftDetails({ title: t1 });
+  const d2 = draftDetails({ title: t2 });
+  assert.equal(d1, t1, 'the whole name is kept, spec tail included');
+  assert.notEqual(d1, d2, 'two variants of one model line read differently');
+  // The old sentence is gone from every new draft.
+  for (const t of [t1, 'LG 28 Litres Convection Microwave Oven | Quartz Heater', 'Acme Kettle 1.5L']) {
+    assert.doesNotMatch(draftDetails({ title: t }), /is listed on|is listed in|Prices and availability change often/);
   }
-  // A pair that only separates past 70 characters (the colour is at the end) cannot be told apart by
-  // the plain draft; the longer clip does it, which is what detailsFor falls back to.
-  const fan = (colour) => `Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, ${colour}`;
-  assert.notEqual(
-    draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 }),
-    draftDetails({ title: fan('Brown'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 }),
-  );
+  // A long name is not cut: the audit found 153 deals with the title chopped off.
+  const long = 'Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, White';
+  assert.equal(draftDetails({ title: long }), long);
 });
 
-test('detailsFor grows the clip when the plain draft is already on the site', async () => {
+test('detailsFor never puts the same description on two deals', async () => {
   const user = await db.get('SELECT id FROM users LIMIT 1');
   const addDeal = (details) => db.run('INSERT INTO deals (submitted_by, title, details, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', user.id, 'existing', details, Date.now(), Date.now());
-  // A pair that only separates past 70 characters: the colour is at the end of the title.
-  const fan = (colour) => `Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, ${colour}`;
-  const at70 = draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' });
-  const at110 = draftDetails({ title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen', max: 110 });
-  assert.notEqual(at70, at110, 'the longer clip carries the colour');
+  const name = 'Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, White';
   const before = (await db.get('SELECT COUNT(*) AS n FROM deals')).n;
-  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), at70);
-  await addDeal(at70);
-  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), at110, 'the taken draft is not repeated');
-  await addDeal(at110);
-  assert.equal(await detailsFor(db, { title: fan('White'), store: 'Vijay Sales', category: 'Home & Kitchen' }), '', 'a candidate that still repeats is posted without a description');
+  assert.equal(await detailsFor(db, { title: name }), name);
+  await addDeal(name);
+  assert.equal(await detailsFor(db, { title: name }), '', 'a name already used is not repeated');
   await db.run("DELETE FROM deals WHERE title = 'existing'");
   assert.equal((await db.get('SELECT COUNT(*) AS n FROM deals')).n, before);
 });
 
-test('cleanTitle strips the store tail a page title arrives with, and nothing else', () => {
-  assert.equal(cleanTitle('Jacquard Polo: Chestnut Polo Online.'), 'Jacquard Polo: Chestnut Polo');
-  assert.equal(cleanTitle('Solids: Jet Black Women Tank Tops online at The Souled Store.'), 'Solids: Jet Black Women Tank Tops');
-  assert.equal(cleanTitle('Minions: Groupie Women Lounge Shorts Online at The Souled Store'), 'Minions: Groupie Women Lounge Shorts');
-  assert.equal(cleanTitle('Solids: Sage Green T-Shirts, Unisex T-shirts online at The Souled Store'), 'Solids: Sage Green T-Shirts, Unisex T-shirts');
-  assert.equal(cleanTitle('Stretch Pants: Cloud Grey For Men Nline'), 'Stretch Pants: Cloud Grey For Men');
-  assert.equal(cleanTitle('Disney: Spaced Out ft. Mickey Mouse (Oversized) Girls Cotton Oversized T-Shirts online at The So'), 'Disney: Spaced Out ft. Mickey Mouse (Oversized) Girls Cotton Oversized T-Shirts');
-  assert.equal(cleanTitle('Sennheiser CX 80 U USB-C Wired In-Ear Earphones | Inline Mic & Remote'), 'Sennheiser CX 80 U USB-C Wired In-Ear Earphones | Inline Mic & Remote', '"Inline" is a real word, not a mangled "Online"');
-  assert.equal(cleanTitle('Ben 10: Aliens  Boxer Shorts'), 'Ben 10: Aliens  Boxer Shorts', 'nothing else in the title moves');
-  assert.equal(cleanTitle('Online.'), 'Online.', 'a title that is only the tail is left alone');
-});
-
-test('a store tail in the page title never reaches the posted deal', async () => {
-  await db.run("DELETE FROM offers WHERE store = 'The Souled Store'");
-  await db.run('DELETE FROM deals WHERE id NOT IN (SELECT deal_id FROM offers)');
-  const page = (og, type) => `<html><head><meta property="og:title" content="${og}"><meta property="og:image" content="https://prod-img.thesouledstore.com/x.jpg">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Short","image":["https://prod-img.thesouledstore.com/x.jpg"],"sku":"1"},
-{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home"},{"@type":"ListItem","position":2,"name":"${type}"}]}]}</script></head></html>`;
-  const pages = {
-    'jet-black': page('Buy Solids: Jet Black Women Tank Tops online at The Souled Store.', 'Tank Tops'),
-    'mint-socks': page('Buy Souled Socks: Mint Macron Women Socks Online.', 'Socks'),
-  };
-  const fetch = async (url) => {
-    const u = String(url);
-    if (u === 'https://www.thesouledstore.com/sitemap.xml') return { status: 200, body: `<urlset>${Object.keys(pages).map((s) => `<url><loc>${SS}${s}</loc></url>`).join('')}</urlset>` };
-    if (/api\/v2\/product\/[^/]+\/pricing$/.test(u)) return { status: 200, body: JSON.stringify({ price: 500, spl_price: 0, mrp: 1000 }) };
-    const slug = u.startsWith(SS) && u.slice(SS.length);
-    return pages[slug] ? { status: 200, body: pages[slug] } : { status: 404, body: '' };
-  };
-  await crawler([souledStoreSource({ fetch })]).runOnce({ force: true, now: clock + 30 * DAY });
-  const deals = await botDeals();
-  const titles = deals.map((d) => d.title);
-  assert.ok(titles.includes('Solids: Jet Black Women Tank Tops'), titles.join(' / '));
-  assert.ok(titles.includes('Souled Socks: Mint Macron Women Socks'), titles.join(' / '));
-  assert.ok(!titles.some((t) => /online\s+at\s+the\s+souled\s+store|online\.?$|nline$/i.test(t)), 'no posted title carries the store tail');
-  const rows = await db.all('SELECT details FROM deals WHERE title IN (?, ?)', 'Solids: Jet Black Women Tank Tops', 'Souled Socks: Mint Macron Women Socks');
-  assert.equal(rows.length, 2);
-  assert.ok(!rows.some((r) => /online\s+at\s+the\s+souled\s+store/i.test(r.details || '')), 'the drafted description starts from the clean title too');
-});
-
-test('draftDetails uses only the title, store and category it is given', () => {
-  const d = draftDetails({ title: '  Acme   Kettle 1.5L ', store: 'Vijay Sales', category: 'Home & Kitchen' });
-  assert.equal(d, 'Acme Kettle 1.5L is listed on Vijay Sales in the Home & Kitchen category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.');
-  assert.match(draftDetails({ title: 'Thing', store: '', category: 'Fashion' }), /^Thing is listed in the Fashion category\./);
-  assert.match(draftDetails({ title: 'Thing', store: 'Shop', category: '' }), /^Thing is listed on Shop\./);
-  // A store whose name already starts with "The" must not get a second one.
-  assert.match(draftDetails({ title: 'LOTR: Ruling Ring Men Jackets', store: 'The Souled Store', category: 'Fashion' }), /so check The Souled Store page for the current price/);
+test('draftDetails uses only the title it is given, cleaned and tidied', () => {
+  assert.equal(draftDetails({ title: '  Acme   Kettle 1.5L ' }), 'Acme Kettle 1.5L');
+  assert.equal(draftDetails({ title: 'Solids: Jet Black Women Tank Tops online at The Souled Store.' }), 'Solids: Jet Black Women Tank Tops', 'the store tail never reaches the description');
   assert.equal(draftDetails({ title: '' }), '');
+  assert.ok(draftDetails({ title: 'x'.repeat(400) }).length <= 200, 'capped at the title limit');
 });
 
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
