@@ -490,6 +490,12 @@ CREATE TABLE google_consent_log (
 );
 CREATE INDEX google_consent_log_at ON google_consent_log(at);
 `,
+  // 20: the brand a store publishes for a product in its own structured data. Left empty when the
+  //     store says nothing: a brand is never inferred from a title (leading words are product lines
+  //     and themes, not makers).
+  `
+ALTER TABLE deals ADD COLUMN brand TEXT;
+`,
 ];
 
 const TABLES = ['price_drop_mails', 'outbound_clicks', 'page_intros', 'extra_stores', 'crawler_state', 'crawler_runs', 'blocked_terms', 'user_blocks', 'alert_hits', 'alerts', 'push_log', 'push_tokens', 'page_views', 'password_resets', 'feedback', 'app_login_codes', 'moderation_actions', 'reports', 'views', 'bookmarks', 'comments', 'votes', 'offers', 'deals', 'categories', 'sessions', 'oauth_identities', 'users', 'schema_migrations'];
