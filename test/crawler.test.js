@@ -17,9 +17,12 @@ before(async () => {
 // ------------------------------------------------------------ fake store responses (shapes copied from the live sites)
 
 const SS = 'https://www.thesouledstore.com/product/';
+// Each fixture product carries its own GTIN, the way a real catalogue does (a shared one would make
+// every product look like the same item).
+const fixtureGtin = (title) => '890' + String([...title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 10000000000, 7)).padStart(10, '0');
 const souledPage = (title, type, image) => `<html><head>
 <meta property="og:title" content="Buy ${title} Online"><meta property="og:image" content="${image}">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Short Name","image":["${image}"],"sku":"1"},
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Short Name","image":["${image}"],"sku":"1","brand":{"@type":"Brand","name":"The Souled Store"},"gtin13":"${fixtureGtin(title)}"},
 {"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home"},{"@type":"ListItem","position":2,"name":"${type}"},
 {"@type":"ListItem","position":3,"name":"Marvel Comics"},{"@type":"ListItem","position":4,"name":"${title}"}]}]}</script></head></html>`;
 
@@ -97,6 +100,10 @@ test('Souled Store: whole catalogue, no review rule, biggest discounts first, on
     ['Batman: Logo Coffee Mug', 'Home & Kitchen', 39900, 59900, 'The Souled Store'], // 33% off
   ]);
   assert.ok(!ss.calls.some((u) => u.endsWith('/plain-tee')), "a product that isn't discounted isn't fetched");
+  // Brand and GTIN come from the store's own structured data, stored as published.
+  const branded = await db.get("SELECT brand, gtin FROM deals WHERE title = 'Batman: Logo Coffee Mug'");
+  assert.equal(branded.brand, 'The Souled Store');
+  assert.match(String(branded.gtin), /^0\d{13}$/, 'a 13-digit GTIN is padded to 14, as the validator does');
   assert.equal(announced.length, 2, 'new deals are announced to search engines');
   assert.equal(await c.runOnce({ now: clock + 3600_000 }), null, 'already ran today');
   // A run cut off by a restart (still "running" hours later) is taken over; a recent one isn't.
@@ -229,7 +236,7 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
     ],
   ];
   const calls = [];
-  const productPage = (availability, price) => ({ status: 200, body: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { '@type': 'AggregateOffer', availability: `https://schema.org/${availability}`, price: String(price), lowPrice: String(price) } })}</script>` });
+  const productPage = (availability, price) => ({ status: 200, body: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', brand: { '@type': 'Brand', name: 'Lenovo' }, offers: { '@type': 'AggregateOffer', availability: `https://schema.org/${availability}`, price: String(price), lowPrice: String(price) } })}</script>` });
   const fetch = async (u) => {
     calls.push(u);
     if (String(u).includes('oms.vijaysales.systems')) {
@@ -259,11 +266,14 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
   ]);
   // Each post carries a drafted description, built only from the title, store and category, and marked.
   const drafted = await db.get(
-    `SELECT d.details, d.details_source FROM deals d JOIN users u ON u.id = d.submitted_by
+    `SELECT d.details, d.details_source, d.brand, d.gtin FROM deals d JOIN users u ON u.id = d.submitted_by
       WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
   );
   assert.equal(drafted.details_source, 'crawler');
   assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'the description is the product name itself');
+  // The brand the store publishes in its own structured data is carried onto the deal, and nothing else.
+  assert.equal(drafted.brand, 'Lenovo');
+  assert.equal(drafted.gtin, null, 'a store that publishes no GTIN leaves it empty');
   assert.doesNotMatch(drafted.details, /₹|77,499|77499/, 'no price in the drafted text');
 });
 
