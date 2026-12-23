@@ -81,6 +81,21 @@ function jsonLdNodes(html) {
 }
 const ldOfType = (nodes, type) => nodes.find((n) => [n['@type']].flat().includes(type));
 
+/**
+ * The brand and GTIN a store publishes for a product in its own structured data. Both are copied as
+ * the store states them and left empty when it states nothing: a brand is never guessed from a title,
+ * where the leading words are product lines and themes ("TSS Originals:", "Harry Potter:"), not makers.
+ */
+function brandAndGtin(product) {
+  const raw = product?.brand;
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  const name = String((first && typeof first === 'object' ? first.name : first) || '').trim();
+  const gtin = ['gtin14', 'gtin13', 'gtin12', 'gtin8', 'gtin']
+    .map((k) => product?.[k])
+    .find((v) => /^\d{8,14}$/.test(String(v || '').trim()));
+  return { brand: name.slice(0, 80) || null, gtin: gtin ? String(gtin).trim() : null };
+}
+
 // ------------------------------------------------------------ sources
 
 /**
@@ -126,6 +141,7 @@ export function souledStoreSource({ fetch = safeFetch, perRun = 600 } = {}) {
       const crumbs = (ldOfType(nodes, 'BreadcrumbList')?.itemListElement || []).map((e) => String(e.name || '')).slice(1, -1);
       item.title = cleanTitle(metaContent(r.body, 'og:title').replace(/^Buy\s+/i, '')) || String(product.name || '');
       item.imageUrl = [product.image].flat()[0] || metaContent(r.body, 'og:image');
+      Object.assign(item, brandAndGtin(product));
       // Only the product type ("Men Low Top Sneakers"): the next crumb is the fandom ("Marvel Comics"…).
       item.labels = crumbs.slice(0, 1);
     },
@@ -249,9 +265,11 @@ export function vijaySalesSource({ fetch = safeFetch, pageSize = 200, maxPages =
         item.notAProductPage = true;
         return;
       }
-      const offers = ldOfType(jsonLdNodes(r.body), 'Product')?.offers;
+      const vproduct = ldOfType(jsonLdNodes(r.body), 'Product');
+      const offers = vproduct?.offers;
       const offer = [offers].flat()[0];
       if (!offer) return;
+      Object.assign(item, brandAndGtin(vproduct));
       if (/OutOfStock|SoldOut|Discontinued/i.test(String(offer.availability || ''))) item.inStock = false;
       const price = Number(offer.price ?? offer.lowPrice);
       if (price > 0) item.pagePrice = price;
@@ -508,7 +526,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         // A store's own page title can still carry its marketing tail; it never reaches the site.
         const title = cleanTitle(item.title);
         // Posted with a drafted description, so the backlog of pages without one stops growing.
-        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title }) });
+        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title }), brand: item.brand || '', gtin: item.gtin || '' });
         deal.detailsSource = 'crawler';
         const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: storeName });
         await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
