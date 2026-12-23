@@ -31,6 +31,9 @@ export function crawlerConfigFromEnv(env = process.env) {
     hourIst: num(env.CRAWLER_HOUR_IST, 3),
     delayMs: num(env.CRAWLER_DELAY_MS, 600),
     maxDiscount: num(env.CRAWLER_MAX_DISCOUNT, 0.65), // fraction off; above this the MRP is probably inflated
+    // The same 20% floor the deals run uses to keep or expire a live deal: a thinner discount is not
+    // worth a page of its own. No store is exempt.
+    minDiscount: num(env.CRAWLER_MIN_DISCOUNT, 0.2),
   };
 }
 
@@ -407,6 +410,11 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
       // Deep discounts are almost always a pre-booking token amount or a made-up MRP, not a deal.
       if (item.price < item.mrp * (1 - (config.maxDiscount ?? 0.8))) {
         skip('implausible_discount');
+        continue;
+      }
+      // Too thin to be worth a page: the posting floor, matching the 20% a live deal is kept at.
+      if (item.price > item.mrp * (1 - (config.minDiscount ?? 0.2))) {
+        skip('below_floor');
         continue;
       }
       fresh.push({ item, link, discount: 1 - item.price / item.mrp });
