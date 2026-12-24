@@ -18,7 +18,7 @@ const ROTATION_STRIDE = 500;
 // Vijay Sales answers availability per delivery pincode, and its product page checks this one until a
 // visitor enters their own: it is the state every visitor lands on.
 const VIJAY_DEFAULT_PINCODE = '520013';
-const BOT = { handle: 'Sharedeals Admin', email: 'bot@sharedeals.in' };
+export const BOT = { handle: 'Sharedeals Admin', email: 'bot@sharedeals.in' };
 
 export function crawlerConfigFromEnv(env = process.env) {
   const num = (v, d) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : d);
