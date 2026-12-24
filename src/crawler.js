@@ -192,6 +192,36 @@ export function draftDetails({ title, store, category, variant = false }) {
 }
 
 /**
+ * Repair pass for descriptions the generator itself got wrong. A run on 24 Dec, before the template
+ * was fixed, posted deals whose description was the bare title; this rewrites those. The query is the
+ * whole safety rule: `details_source = 'crawler'` means the text is drafted, never a person's writing
+ * (a person editing the description clears that mark), and `details = title` means it is still the
+ * stub. A description that carries the house sentence, or any text somebody wrote, is not a candidate.
+ * Bounded by `limit` so a mistake cannot touch the catalogue in one go.
+ */
+export async function repairStubDetails(db, { limit = 50, now = Date.now() } = {}) {
+  const rows = await db.all(
+    `SELECT d.id, d.title, c.name AS category,
+            (SELECT o.store FROM offers o WHERE o.deal_id = d.id AND o.status = 'active' ORDER BY o.price_cents, o.id LIMIT 1) AS store
+       FROM deals d LEFT JOIN categories c ON c.id = d.category_id
+      WHERE d.details_source = 'crawler' AND btrim(COALESCE(d.details, '')) = btrim(d.title)
+      ORDER BY d.id LIMIT ?`,
+    limit,
+  );
+  let repaired = 0;
+  for (const row of rows) {
+    const args = { title: row.title, store: row.store || '', category: row.category || '' };
+    let text = draftDetails(args);
+    if (!text) continue;
+    // Same rule as detailsFor: two listings of one product must not share a description.
+    if (await db.get('SELECT 1 FROM deals WHERE details = ? AND id <> ? LIMIT 1', text, row.id)) text = draftDetails({ ...args, variant: true });
+    await db.run("UPDATE deals SET details = ?, details_source = 'crawler', updated_at = ? WHERE id = ?", text, now, row.id);
+    repaired++;
+  }
+  return { found: rows.length, repaired };
+}
+
+/**
  * The drafted description for a product. If a deal already carries that exact text (two listings of
  * one product), the sentence gains a store clause so the two pages differ. It never falls back to a
  * stub: a description without the sentence is the thing this is here to stop.
@@ -617,6 +647,13 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
   /** Check every 15 minutes; run once a day from CRAWLER_HOUR_IST. */
   function schedule() {
     const tick = () => {
+      // Repair any title-only description the generator left behind (see repairStubDetails). Cheap and
+      // bounded, and it runs on every tick rather than once a day so a bad run is put right the same day.
+      repairStubDetails(db, { limit: 50 })
+        .then((r) => {
+          if (r.repaired) log.log(`[crawler] repaired ${r.repaired} title-only description(s)`);
+        })
+        .catch((err) => log.error(`[crawler] description repair failed: ${err.message}`));
       if (istNow().getUTCHours() >= config.hourIst) runOnce().catch((err) => log.error(`[crawler] run failed: ${err.message}`));
     };
     const first = setTimeout(tick, 120_000);
