@@ -12,6 +12,8 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
   // The daily deal crawler (src/crawler.js): its settings, each source's state and the last runs.
   route('GET', '/api/admin/crawler', ADMIN, async () => {
     const runs = await db.all('SELECT run_date, started_at, finished_at, status, stats FROM crawler_runs ORDER BY started_at DESC LIMIT 14');
+    // Descriptions the crawler drafted that are still the bare title; the repair pass clears these.
+    const stubs = await db.get("SELECT COUNT(*) AS n FROM deals WHERE details_source = 'crawler' AND btrim(COALESCE(details, '')) = btrim(title)");
     // Where each source has got to in its own list (Souled's sitemap position, Vijay's rotation cursor).
     const state = await db.all('SELECT source, position, updated_at FROM crawler_state');
     return {
@@ -19,6 +21,7 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
       config: crawler.config,
       state,
       sources: crawler.sources.map((s) => ({ key: s.key, name: s.name, waiting: s.missing || null })),
+      stubDescriptions: stubs.n,
       runs: runs.map((r) => ({ ...r, stats: r.stats ? JSON.parse(r.stats) : null })),
     };
   });
