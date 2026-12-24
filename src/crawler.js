@@ -170,28 +170,39 @@ export function cleanTitle(title) {
 }
 
 /**
- * The description a crawled deal is posted with: the product's own full name, with the store's
- * marketing tail stripped and the spacing tidied. Nothing else.
+ * The description a crawled deal is posted with: the product's own full name, never shortened, plus
+ * the house sentence that says where it is listed and that prices move.
  *
- * It used to be "<name> is listed on X in the Y category. Prices and availability change often...",
- * which put one sentence on hundreds of pages and cut the name off at 70 characters. The 23 Dec audit
- * found 625 of 1024 deals carrying that sentence and 153 with the name cut mid-title. A full name is
- * unique per product and reads like a name rather than a template. `detailsSource` still marks it as
- * drafted, so a person's own writing is never mistaken for it.
+ * Two earlier versions each failed in a different way. One cut the name at 70 characters, which put
+ * 153 truncated descriptions in the catalogue and made two variants of a phone read the same; the
+ * other dropped the sentence entirely, which left new deals as a bare title stub (40 of them on
+ * 24 Dec). So: the whole name, and the sentence, always. `detailsSource` still marks it as drafted,
+ * so a person's own writing is never mistaken for it.
  */
-export function draftDetails({ title }) {
-  return cleanTitle(String(title || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+export function draftDetails({ title, store, category, variant = false }) {
+  const name = cleanTitle(String(title || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!name) return '';
+  const s = String(store || '').trim();
+  const c = String(category || '').trim();
+  const listed = s && c ? `is listed on ${s} in the ${c} category` : s ? `is listed on ${s}` : c ? `is listed in the ${c} category` : 'is listed on ShareDeals';
+  // "check the The Souled Store page" reads wrong; a name that already starts with "The" takes no article.
+  const check = s ? `check ${/^the\s/i.test(s) ? s : `the ${s}`} page for the current price` : 'check the store page for the current price';
+  const tail = variant ? ` This listing is from ${s || 'another store'}.` : '';
+  return `${name} ${listed}. Prices and availability change often, so ${check} before you buy.${tail}`;
 }
 
 /**
- * The drafted description for a product, unless a deal already carries exactly that text (two
- * listings of the same product would otherwise share one). A repeat is posted with no description
- * rather than with a copy.
+ * The drafted description for a product. If a deal already carries that exact text (two listings of
+ * one product), the sentence gains a store clause so the two pages differ. It never falls back to a
+ * stub: a description without the sentence is the thing this is here to stop.
  */
-export async function detailsFor(db, { title }) {
-  const text = draftDetails({ title });
-  if (!text) return '';
-  return (await db.get('SELECT 1 FROM deals WHERE details = ? LIMIT 1', text)) ? '' : text;
+export async function detailsFor(db, { title, store, category }) {
+  const primary = draftDetails({ title, store, category });
+  if (!primary) return '';
+  const taken = async (t) => Boolean(await db.get('SELECT 1 FROM deals WHERE details = ? LIMIT 1', t));
+  if (!(await taken(primary))) return primary;
+  const variant = draftDetails({ title, store, category, variant: true });
+  return (await taken(variant)) ? primary : variant;
 }
 
 /**
@@ -526,7 +537,7 @@ export function createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl,
         // A store's own page title can still carry its marketing tail; it never reaches the site.
         const title = cleanTitle(item.title);
         // Posted with a drafted description, so the backlog of pages without one stops growing.
-        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title }), brand: item.brand || '', gtin: item.gtin || '' });
+        const deal = await validateDealBody(db, { title: title.slice(0, 200), imageUrl: item.imageUrl || '', categoryId: cats.get(cat), details: await detailsFor(db, { title, store: storeName, category: cat }), brand: item.brand || '', gtin: item.gtin || '' });
         deal.detailsSource = 'crawler';
         const offer = validateOfferBody({ price: item.price, fullPrice: item.mrp, store: storeName });
         await blocklist.assertAllowed(String(link.url), String(link.resolved), deal.title);
