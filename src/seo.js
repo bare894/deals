@@ -240,8 +240,19 @@ export function createSeo({ db, repo }) {
         return { status: 301, redirect: target ? dealPath(target) : `/deals/${row.merged_into}` };
       }
       if (!row) return { status: 404, title: 'Deal not found', noindex: true, body: '<h1>Deal not found</h1><p><a href="/deals">See all deals</a></p>' };
-      if (row.status !== 'active') {
-        return { status: 410, title: 'Deal no longer available', noindex: true, body: '<h1>This deal is no longer available</h1><p><a href="/deals">See all deals</a></p>' };
+      if (row.status !== 'active' || row.expired_at) {
+        // An expired deal keeps its row (status 'active', expired_at set), so it used to answer 200 with
+        // an "expired" banner and an indexable page: Google reads that as a soft 404 (Search Console,
+        // 21 Dec). 410 says the page is gone and is the honest answer for a deal nobody can buy. This
+        // sits after the merge redirect and before the slug canonicalisation on purpose, so an expired
+        // deal answers 410 on any slug instead of bouncing through a 301 first.
+        const cat = row.category_id ? await db.get('SELECT name, slug FROM categories WHERE id = ?', row.category_id) : null;
+        return {
+          status: 410,
+          title: 'Deal no longer available',
+          noindex: true,
+          body: `<h1>${esc(row.title)}</h1><p>This deal is no longer available.</p><p>${cat ? `<a href="/c/${esc(cat.slug)}">More ${esc(cat.name)} deals</a> · ` : ''}<a href="/deals">See all deals</a></p>`,
+        };
       }
       const want = dealPath(row);
       if (pathname !== want) return { status: 301, redirect: want };
