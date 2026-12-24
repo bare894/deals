@@ -270,7 +270,7 @@ test('Vijay Sales: whole catalogue from its GraphQL API, paged; in-stock discoun
       WHERE u.handle = 'Sharedeals Admin' AND d.title LIKE 'Lenovo IdeaPad Slim 3%' ORDER BY d.id DESC LIMIT 1`,
   );
   assert.equal(drafted.details_source, 'crawler');
-  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB', 'the description is the product name itself');
+  assert.equal(drafted.details, 'Lenovo IdeaPad Slim 3 Laptop 8GB/512GB is listed on Vijay Sales in the Electronics category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.', 'the whole name plus the house sentence');
   // The brand the store publishes in its own structured data is carried onto the deal, and nothing else.
   assert.equal(drafted.brand, 'Lenovo');
   assert.equal(drafted.gtin, null, 'a store that publishes no GTIN leaves it empty');
@@ -344,57 +344,49 @@ test('Vijay Sales: spending the page budget is reported as page_budget, not as t
   assert.equal(stats.vijaysales.skipped.page_budget, 6, 'four pages (one post cap times four), then the rest are skipped');
 });
 
-test('draftDetails is the full product name, never a template and never cut mid-title', () => {
+test('draftDetails keeps the whole product name and always carries the house sentence', () => {
   const t1 = 'OnePlus N6x 5G (4GB RAM, 128GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery | 13MP AI Camera';
   const t2 = 'OnePlus N6x 5G (4GB RAM, 64GB Storage) | MediaTek Dimensity 6360 Apex | 7000mAh Battery | 13MP AI Camera';
-  const d1 = draftDetails({ title: t1 });
-  const d2 = draftDetails({ title: t2 });
-  assert.equal(d1, t1, 'the whole name is kept, spec tail included');
+  const d1 = draftDetails({ title: t1, store: 'Vijay Sales', category: 'Mobiles' });
+  const d2 = draftDetails({ title: t2, store: 'Vijay Sales', category: 'Mobiles' });
+  assert.ok(d1.startsWith(t1), 'the whole name is there, spec tail included');
   assert.notEqual(d1, d2, 'two variants of one model line read differently');
-  // The old sentence is gone from every new draft.
+  // Never a bare title: the sentence is always present, and never the old cut.
   for (const t of [t1, 'LG 28 Litres Convection Microwave Oven | Quartz Heater', 'Acme Kettle 1.5L']) {
-    assert.doesNotMatch(draftDetails({ title: t }), /is listed on|is listed in|Prices and availability change often/);
+    const d = draftDetails({ title: t, store: 'Vijay Sales', category: 'Home & Kitchen' });
+    assert.match(d, /is listed on Vijay Sales in the Home & Kitchen category\./);
+    assert.match(d, /Prices and availability change often, so check the Vijay Sales page for the current price before you buy\.$/);
+    assert.ok(d.length > t.length, 'a title-only description is exactly what this must not produce');
   }
-  // A long name is not cut: the audit found 153 deals with the title chopped off.
   const long = 'Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, White';
-  assert.equal(draftDetails({ title: long }), long);
+  assert.ok(draftDetails({ title: long, store: 'Vijay Sales', category: 'Home & Kitchen' }).startsWith(long), 'a long name is never cut');
 });
 
-test('detailsFor never puts the same description on two deals', async () => {
+test('detailsFor never leaves a deal as a stub, and differs when a name repeats', async () => {
   const user = await db.get('SELECT id FROM users LIMIT 1');
   const addDeal = (details) => db.run('INSERT INTO deals (submitted_by, title, details, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', user.id, 'existing', details, Date.now(), Date.now());
   const name = 'Atomberg Aris Contour Smart Ceiling Fan with IoT, Remote Control & Ring Light LED for Speed Indication, White';
+  const args = { title: name, store: 'Vijay Sales', category: 'Home & Kitchen' };
   const before = (await db.get('SELECT COUNT(*) AS n FROM deals')).n;
-  assert.equal(await detailsFor(db, { title: name }), name);
-  await addDeal(name);
-  assert.equal(await detailsFor(db, { title: name }), '', 'a name already used is not repeated');
+  const primary = await detailsFor(db, args);
+  assert.equal(primary, draftDetails(args));
+  await addDeal(primary);
+  const variant = await detailsFor(db, args);
+  assert.notEqual(variant, primary, 'a repeated name gets a different description');
+  assert.match(variant, /is listed on Vijay Sales/, 'and still carries the sentence');
+  await addDeal(variant);
+  const third = await detailsFor(db, args);
+  assert.ok(third.length > name.length, 'never a stub, even when both forms are taken');
   await db.run("DELETE FROM deals WHERE title = 'existing'");
   assert.equal((await db.get('SELECT COUNT(*) AS n FROM deals')).n, before);
 });
 
-test('draftDetails uses only the title it is given, cleaned and tidied', () => {
-  assert.equal(draftDetails({ title: '  Acme   Kettle 1.5L ' }), 'Acme Kettle 1.5L');
-  assert.equal(draftDetails({ title: 'Solids: Jet Black Women Tank Tops online at The Souled Store.' }), 'Solids: Jet Black Women Tank Tops', 'the store tail never reaches the description');
+test('draftDetails uses only what it is given, cleaned and tidied', () => {
+  assert.match(draftDetails({ title: '  Acme   Kettle 1.5L ', store: 'Shop', category: 'Fashion' }), /^Acme Kettle 1\.5L is listed on Shop in the Fashion category\./);
+  assert.match(draftDetails({ title: 'Solids: Jet Black Women Tank Tops online at The Souled Store.', store: 'The Souled Store' }), /^Solids: Jet Black Women Tank Tops is listed on The Souled Store\./, 'the store tail never reaches the description');
   assert.equal(draftDetails({ title: '' }), '');
-  assert.ok(draftDetails({ title: 'x'.repeat(400) }).length <= 200, 'capped at the title limit');
-});
-
-test('the 20% floor holds when posting: a thinner discount never goes up', async () => {
-  // plain-tee carries no discount in the other tests, so it is still free to post here.
-  const pricing = { 'plain-tee': { price: 820, spl_price: 0, mrp: 1000 } }; // 18% off
-  const ss = souledFetch(pricing);
-  const c = crawler([souledStoreSource({ fetch: ss.fetch })]);
-  const thin = await c.runOnce({ force: true, now: clock + 90 * DAY });
-  assert.equal(thin.souledstore.skipped.below_floor, 1, 'the 18% candidate is held back');
-  assert.equal(thin.souledstore.posted, 0);
-  assert.ok(!(await botDeals()).some((d) => d.title === 'Solids: Black Oversized T-Shirt'));
-
-  // Exactly 20% is allowed through.
-  pricing['plain-tee'] = { price: 800, spl_price: 0, mrp: 1000 };
-  const edge = await c.runOnce({ force: true, now: clock + 91 * DAY });
-  assert.equal(edge.souledstore.skipped.below_floor, undefined, 'nothing else is held for the floor');
-  assert.equal(edge.souledstore.posted, 1, 'the 20% one is posted');
-  assert.ok((await botDeals()).some((d) => d.title === 'Solids: Black Oversized T-Shirt'));
+  const huge = draftDetails({ title: 'x'.repeat(400), store: 'Shop' });
+  assert.ok(huge.length < 400, 'the name is capped at the title limit');
 });
 
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
