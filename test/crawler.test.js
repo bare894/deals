@@ -4,7 +4,7 @@ import { openDb, ensureCategories } from '../src/db.js';
 import { createRepo } from '../src/repo.js';
 import { createBlocklist } from '../src/blocklist.js';
 import { APPROVED_STORES } from '../src/routes/common.js';
-import { createCrawler, crawlerConfigFromEnv, cleanTitle, detailsFor, draftDetails, flipkartSource, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
+import { createCrawler, crawlerConfigFromEnv, cleanTitle, detailsFor, draftDetails, flipkartSource, repairStubDetails, souledStoreSource, vijaySalesSource } from '../src/crawler.js';
 
 let db;
 let repo;
@@ -387,6 +387,35 @@ test('draftDetails uses only what it is given, cleaned and tidied', () => {
   assert.equal(draftDetails({ title: '' }), '');
   const huge = draftDetails({ title: 'x'.repeat(400), store: 'Shop' });
   assert.ok(huge.length < 400, 'the name is capped at the title limit');
+});
+
+test('repairStubDetails rewrites a title-only description and never touches a person\'s writing', async () => {
+  const user = await db.get('SELECT id FROM users LIMIT 1');
+  const cat = await db.get('SELECT id, name FROM categories WHERE active = 1 ORDER BY id LIMIT 1');
+  const title = 'Repair Fixture Trolley Bag 65L Textured 360 Degree Rotation';
+  const stub = await db.get(
+    "INSERT INTO deals (submitted_by, title, details, details_source, category_id, created_at, updated_at) VALUES (?, ?, ?, 'crawler', ?, ?, ?) RETURNING id",
+    user.id, title, title, cat.id, Date.now(), Date.now(),
+  );
+  await db.run(
+    'INSERT INTO offers (deal_id, submitted_by, store, store_key, source_url, canonical_url, canonical_url_hash, price_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    stub.id, user.id, 'Vijay Sales', 'vijaysales', 'https://www.vijaysales.com/p/repair-fixture', 'https://www.vijaysales.com/p/repair-fixture', 'repair-fixture-hash', 499900, Date.now(), Date.now(),
+  );
+  const prose = 'A hand-written note about this bag that a person wrote.';
+  const person = await db.get('INSERT INTO deals (submitted_by, title, details, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id', user.id, 'Person Written Bag', prose, Date.now(), Date.now());
+
+  const first = await repairStubDetails(db, { limit: 10 });
+  assert.ok(first.repaired >= 1, 'the stub is repaired');
+  const after = await db.get('SELECT details, details_source FROM deals WHERE id = ?', stub.id);
+  assert.equal(after.details, draftDetails({ title, store: 'Vijay Sales', category: cat.name }), 'rewritten to the full name plus the house sentence');
+  assert.equal(after.details_source, 'crawler', 'still marked as drafted');
+  const kept = await db.get('SELECT details FROM deals WHERE id = ?', person.id);
+  assert.equal(kept.details, prose, 'a description a person wrote is never a candidate');
+  const second = await repairStubDetails(db, { limit: 10 });
+  assert.equal(second.repaired, 0, 'idempotent: nothing left to repair');
+
+  await db.run('DELETE FROM offers WHERE deal_id = ?', stub.id);
+  await db.run('DELETE FROM deals WHERE id IN (?, ?)', stub.id, person.id);
 });
 
 test('the default discount cap is 65%: deeper "discounts" are treated as inflated MRPs', () => {
