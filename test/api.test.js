@@ -946,3 +946,44 @@ test('the browser extension can use the session token in a header instead of the
   const badToken = await fetch(`${base}/api/blocks`, { headers: { authorization: 'Bearer notARealSessionTokenValue' } });
   assert.equal(badToken.status, 401, 'a made-up token is still signed out');
 });
+
+// An admin fixing a crawled listing's MRP. The crawler's offer belongs to the bot account, so the
+// editor has no listing of their own on that deal, and before this the price and MRP in the edit form
+// were dropped silently (deal 232 on 24 Dec kept an MRP of Rs 1,499 while the store showed Rs 1,299).
+test('an admin can correct the price and MRP on a crawled listing', async () => {
+  const now = Date.now();
+  const bot = await db.get(
+    "INSERT INTO users (email, handle, password_hash, created_at) VALUES (?, ?, '', ?) RETURNING id",
+    `bot-${now}@sharedeals.in`, 'Sharedeals Admin', now,
+  );
+  const deal = await db.get(
+    'INSERT INTO deals (submitted_by, title, category_id, details, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?) RETURNING id',
+    bot.id, 'Crawled Widget Polo', 'Crawled Widget Polo is listed on The Souled Store in the Fashion category.', now, now,
+  );
+  await db.run(
+    'INSERT INTO offers (deal_id, submitted_by, store, store_key, source_url, canonical_url, canonical_url_hash, price_cents, full_price_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    deal.id, bot.id, 'The Souled Store', 'thesouledstore', 'https://www.thesouledstore.com/product/mrp-fix', 'https://www.thesouledstore.com/product/mrp-fix', `mrp-fix-${now}`, 94900, 149900, now, now,
+  );
+  await db.run('UPDATE deals SET best_price_cents = 94900, best_full_price_cents = 149900, best_store = ?, offer_count = 1 WHERE id = ?', 'The Souled Store', deal.id);
+
+  const admin = client();
+  await admin.login('admin@t.test');
+  const form = { url: 'https://www.thesouledstore.com/product/mrp-fix', title: 'Crawled Widget Polo', categoryId: 1, price: '949', fullPrice: '1299', store: 'The Souled Store', details: 'Crawled Widget Polo is listed on The Souled Store in the Fashion category.' };
+
+  const saved = await admin.patch(`/api/deals/${deal.id}`, form);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const after = await client().get(`/api/deals/${deal.id}`);
+  assert.equal(after.data.deal.fullPrice, 1299, 'the corrected MRP is stored');
+  assert.equal(after.data.deal.price, 949);
+  assert.equal(after.data.deal.discountPct, 27, 'the page shows the store discount, not the stale one');
+  const offer = await db.get('SELECT full_price_cents, price_cents FROM offers WHERE deal_id = ?', deal.id);
+  assert.equal(offer.full_price_cents, 129900);
+  assert.equal(offer.price_cents, 94900);
+
+  // A moderator is not an admin: somebody else's listing is not theirs to reprice.
+  const mod = client();
+  await mod.login('mod');
+  const refused = await mod.patch(`/api/deals/${deal.id}`, { ...form, fullPrice: '999' });
+  assert.equal(refused.status, 403);
+  assert.equal((await db.get('SELECT full_price_cents FROM offers WHERE deal_id = ?', deal.id)).full_price_cents, 129900, 'the moderator changed nothing');
+});
