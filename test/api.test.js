@@ -987,3 +987,44 @@ test('an admin can correct the price and MRP on a crawled listing', async () => 
   assert.equal(refused.status, 403);
   assert.equal((await db.get('SELECT full_price_cents FROM offers WHERE deal_id = ?', deal.id)).full_price_cents, 129900, 'the moderator changed nothing');
 });
+
+// Expired deals keep their row with status 'active' and expired_at set. Serving them as 200 with an
+// "expired" banner is what Search Console filed as a soft 404; 410 says the page is gone.
+test('SEO: an expired deal answers 410 on any slug, and stays out of listings and the sitemap', async () => {
+  const c = client();
+  await c.login('voter');
+  const r = await c.post('/api/deals', dealBody('https://expired-seo.com/p/1', { title: 'Expired SEO Widget' }));
+  const id = r.data.deal.id;
+  const path = `/deals/${id}/expired-seo-widget`;
+  const get = (p) => fetch(base + p, { redirect: 'manual' });
+
+  assert.equal((await get(path)).status, 200, 'a live deal still serves its page');
+  await db.run('UPDATE deals SET expired_at = ? WHERE id = ?', Date.now(), id);
+
+  const gone = await get(path);
+  assert.equal(gone.status, 410, 'the canonical URL answers 410');
+  const html = await gone.text();
+  assert.match(html, /<h1>Expired SEO Widget<\/h1>/, 'the page keeps the deal it is about');
+  assert.match(html, /noindex/);
+  assert.doesNotMatch(html, /priceCurrency/, 'no price or availability on a page nobody can buy from');
+
+  // Order matters: the 410 comes before the slug redirect, so a stale or missing slug answers 410
+  // instead of bouncing through a 301.
+  assert.equal((await get(`/deals/${id}/a-stale-slug`)).status, 410);
+  assert.equal((await get(`/deals/${id}`)).status, 410);
+
+  const sitemap = await (await get('/sitemap.xml')).text();
+  assert.doesNotMatch(sitemap, new RegExp(`/deals/${id}(/|"|<)`), 'the sitemap leaves expired deals out');
+  for (const p of ['/deals', '/']) {
+    const page = await (await get(p)).text();
+    assert.doesNotMatch(page, new RegExp(`href="/deals/${id}`), `${p} does not link to an expired deal`);
+  }
+
+  // A merged deal still redirects to its target, whatever its expiry.
+  const other = await c.post('/api/deals', dealBody('https://expired-seo.com/p/2', { title: 'Merge Target Widget' }));
+  const targetId = other.data.deal.id;
+  await db.run('UPDATE deals SET merged_into = ? WHERE id = ?', targetId, id);
+  const merged = await get(path);
+  assert.equal(merged.status, 301, 'the merge redirect still wins');
+  assert.match(merged.headers.get('location'), new RegExp(`/deals/${targetId}`));
+});
