@@ -4,6 +4,7 @@ import { HttpError, intParam, str } from '../http.js';
 import { duplicateLinkError, storeConflictError } from '../repo.js';
 import { extractDealFields } from '../scrape.js';
 import { DOWNVOTE_REASONS, EXPIRE_VOTES, REPORT_REASONS, isMod, resolveLink, validateDealBody, validateOfferBody } from './common.js';
+import { BOT } from '../crawler.js';
 
 export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scraper, resolveUrl, stores, blocklist }) {
   // ------------------------------------------------------------ discovery (§6, §7)
@@ -209,9 +210,22 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     if (!isOwner) body = { title: row.title, imageUrl: row.image_url, categoryId: row.category_id, details: row.details, ...body };
     const d = await validateDealBody(db, body);
     // The form also carries the price, MRP and store of the poster's own store listing.
-    const own = body.price !== undefined
-      ? await db.get("SELECT * FROM offers WHERE deal_id = ? AND submitted_by = ? AND status = 'active' ORDER BY created_at LIMIT 1", row.id, user.id)
-      : null;
+    let own = null;
+    if (body.price !== undefined) {
+      own = await db.get("SELECT * FROM offers WHERE deal_id = ? AND submitted_by = ? AND status = 'active' ORDER BY created_at LIMIT 1", row.id, user.id);
+      // An admin fixing a crawled listing has no listing of their own on that deal, so the price and
+      // MRP in the form used to be dropped without a word (deal 232, 24 Dec: MRP stayed Rs 1,499 while
+      // the store showed Rs 1,299). The crawler's offer has no person behind it, so an admin's fix
+      // lands there. Somebody else's listing is still theirs: only the bot's offer is opened up.
+      if (!own && user.role === 'admin') {
+        own = await db.get(
+          `SELECT o.* FROM offers o JOIN users u ON u.id = o.submitted_by
+            WHERE o.deal_id = ? AND o.status = 'active' AND lower(u.handle) = lower(?)
+            ORDER BY o.price_cents, o.id LIMIT 1`,
+          row.id, BOT.handle,
+        );
+      }
+    }
     const offer = own ? validateOfferBody({ ...body, store: body.store ?? own.store, note: body.note ?? own.note }) : null;
     await blocklist.assertAllowed(d.title, d.details, offer?.store, offer?.note);
     await tx(db, async () => {
