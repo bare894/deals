@@ -263,7 +263,11 @@ test('end-to-end: auth, submit, dedup, vote, comment, bookmark, moderation', asy
     const byAdmin = await admin.patch(`/api/deals/${dealId}`, { details: 'A longer description for search engines.' });
     assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.data));
     assert.deepEqual([byAdmin.data.deal.details, byAdmin.data.deal.title, byAdmin.data.deal.price], ['A longer description for search engines.', before.title, before.price]);
-    assert.equal((await admin.patch(`/api/deals/${dealId}`, { price: '1', details: 'A longer description for search engines.' })).data.deal.price, before.price, "an admin edit never touches someone else's price");
+    // An admin's price edit lands on the deal's best listing. Deals ops corrects stale prices on listings
+    // other people posted (25 Dec), and that edit used to vanish while the API still answered 200.
+    const adminPriced = await admin.patch(`/api/deals/${dealId}`, { price: '1', details: 'A longer description for search engines.' });
+    assert.equal(adminPriced.status, 200);
+    assert.equal(adminPriced.data.deal.price, 1, "an admin can correct a price somebody else posted");
     const r = await poster.patch(`/api/deals/${dealId}`, dealBody('https://shop.com/p/1', { title: 'Edited title' }));
     assert.equal(r.status, 200);
     assert.equal(r.data.deal.title, 'Edited title');
@@ -1027,4 +1031,30 @@ test('SEO: an expired deal answers 410 on any slug, and stays out of listings an
   const merged = await get(path);
   assert.equal(merged.status, 301, 'the merge redirect still wins');
   assert.match(merged.headers.get('location'), new RegExp(`/deals/${targetId}`));
+});
+
+// Deals ops corrects stale prices on listings other people posted (Myntra deals 132-134, 25 Dec): the
+// edit form took the new price, the save returned 200, and the old price came back with it.
+test('an admin can correct the price on a listing somebody else posted', async () => {
+  const owner = client();
+  await owner.login('poster');
+  const r = await owner.post('/api/deals', dealBody('https://other-poster.com/p/1', { title: 'Other Poster Widget', price: '1381', fullPrice: '3290' }));
+  const id = r.data.deal.id;
+  assert.equal(r.data.deal.price, 1381);
+
+  const admin = client();
+  await admin.login('admin@t.test');
+  const saved = await admin.patch(`/api/deals/${id}`, { url: 'https://other-poster.com/p/1', title: 'Other Poster Widget', categoryId: 1, price: '1809', fullPrice: '3290', store: 'Shop', details: 'Use code X' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.deal.price, 1809, 'the response carries the new price, not the old one');
+
+  const after = await client().get(`/api/deals/${id}`);
+  assert.equal(after.data.deal.price, 1809, 'the listing shows the corrected price');
+  assert.equal(after.data.deal.discountPct, 45, 'and the discount follows it');
+
+  // Still nobody else's to change: a signed-in stranger gets a 403 and changes nothing.
+  const stranger = client();
+  await stranger.login('voter');
+  assert.equal((await stranger.patch(`/api/deals/${id}`, { url: 'https://other-poster.com/p/1', title: 'Other Poster Widget', categoryId: 1, price: '999', fullPrice: '3290', store: 'Shop' })).status, 403);
+  assert.equal((await client().get(`/api/deals/${id}`)).data.deal.price, 1809);
 });
