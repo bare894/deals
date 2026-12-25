@@ -4,7 +4,6 @@ import { HttpError, intParam, str } from '../http.js';
 import { duplicateLinkError, storeConflictError } from '../repo.js';
 import { extractDealFields } from '../scrape.js';
 import { DOWNVOTE_REASONS, EXPIRE_VOTES, REPORT_REASONS, isMod, resolveLink, validateDealBody, validateOfferBody } from './common.js';
-import { BOT } from '../crawler.js';
 
 export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scraper, resolveUrl, stores, blocklist }) {
   // ------------------------------------------------------------ discovery (§6, §7)
@@ -213,17 +212,13 @@ export function registerDealRoutes({ route, db, repo, seo, push, rateLimit, scra
     let own = null;
     if (body.price !== undefined) {
       own = await db.get("SELECT * FROM offers WHERE deal_id = ? AND submitted_by = ? AND status = 'active' ORDER BY created_at LIMIT 1", row.id, user.id);
-      // An admin fixing a crawled listing has no listing of their own on that deal, so the price and
-      // MRP in the form used to be dropped without a word (deal 232, 24 Dec: MRP stayed Rs 1,499 while
-      // the store showed Rs 1,299). The crawler's offer has no person behind it, so an admin's fix
-      // lands there. Somebody else's listing is still theirs: only the bot's offer is opened up.
+      // An admin fixing a stale price or MRP is usually not the person who posted that store listing, so
+      // the edit used to be dropped without a word: the request answered 200 and the old price came back
+      // (deals 133, 132 and 134 on 25 Dec). Their edit now lands on the listing the form showed, which is
+      // the deal's best one, cheapest first — the same one refreshDealPricing calls best. Everybody else
+      // still edits only what they posted, and a moderator is still refused.
       if (!own && user.role === 'admin') {
-        own = await db.get(
-          `SELECT o.* FROM offers o JOIN users u ON u.id = o.submitted_by
-            WHERE o.deal_id = ? AND o.status = 'active' AND lower(u.handle) = lower(?)
-            ORDER BY o.price_cents, o.id LIMIT 1`,
-          row.id, BOT.handle,
-        );
+        own = await db.get("SELECT * FROM offers WHERE deal_id = ? AND status = 'active' ORDER BY price_cents, created_at LIMIT 1", row.id);
       }
     }
     const offer = own ? validateOfferBody({ ...body, store: body.store ?? own.store, note: body.note ?? own.note }) : null;
