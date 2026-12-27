@@ -155,12 +155,22 @@ const modal = $('#modal');
 function openModal(content, onSubmit) {
   modal.innerHTML = String(content);
   const form = $('form', modal);
+  if (!form) {
+    toast('Could not open that dialog', 'error');
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => {
       if (settled) return;
       settled = true;
-      modal.close();
+      // close() throws on a dialog that was never opened modally in some browsers; the attribute
+      // fallback below opens it without the modal API, so take the attribute off either way.
+      try {
+        modal.close();
+      } catch {
+        modal.removeAttribute('open');
+      }
       resolve(v);
     };
     form.addEventListener('submit', async (e) => {
@@ -178,7 +188,15 @@ function openModal(content, onSubmit) {
     });
     $$('[data-close]', modal).forEach((b) => b.addEventListener('click', () => done(null)));
     modal.addEventListener('close', () => done(null), { once: true });
-    modal.showModal();
+    // showModal throws in a browser without <dialog> support, in an embedded WebView, or when a dialog
+    // is already open. That used to reject this promise and nothing caught it: the button did nothing,
+    // with no dialog and no message (deals ops, 27 Dec, three tries on one comment). Fall back to
+    // opening the dialog without the modal API so the action still works.
+    try {
+      modal.showModal();
+    } catch {
+      modal.setAttribute('open', '');
+    }
     $('textarea, input:not([type=radio]), input[type=radio]', form)?.focus();
   });
 }
@@ -2188,7 +2206,15 @@ function bindAdminActions(root, map) {
     const b = e.target.closest('[data-adm]');
     if (b && map[b.dataset.adm]) {
       e.preventDefault();
-      map[b.dataset.adm](b.dataset);
+      // Every admin action reports its own failure: a click that throws or rejects used to vanish
+      // silently, which reads as a button that does nothing.
+      const failed = (err) => toast((err && err.message) || 'That did not work', 'error');
+      try {
+        const r = map[b.dataset.adm](b.dataset);
+        if (r && typeof r.catch === 'function') r.catch(failed);
+      } catch (err) {
+        failed(err);
+      }
     }
   });
 }
