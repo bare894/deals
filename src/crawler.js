@@ -180,7 +180,9 @@ export function cleanTitle(title) {
  * so a person's own writing is never mistaken for it.
  */
 export function draftDetails({ title, store, category, variant = false }) {
-  const name = cleanTitle(String(title || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  // .trim() after the cut: a long name cut at 200 characters can end on a space, which then doubles
+  // with the space before "is listed on" (deals 1477 and 1491, 26 Dec).
+  const name = cleanTitle(String(title || '')).replace(/\s+/g, ' ').trim().slice(0, 200).trim();
   if (!name) return '';
   const s = String(store || '').trim();
   const c = String(category || '').trim();
@@ -204,7 +206,8 @@ export async function repairStubDetails(db, { limit = 50, now = Date.now() } = {
     `SELECT d.id, d.title, c.name AS category,
             (SELECT o.store FROM offers o WHERE o.deal_id = d.id AND o.status = 'active' ORDER BY o.price_cents, o.id LIMIT 1) AS store
        FROM deals d LEFT JOIN categories c ON c.id = d.category_id
-      WHERE d.details_source = 'crawler' AND btrim(COALESCE(d.details, '')) = btrim(d.title)
+      WHERE d.details_source = 'crawler'
+        AND (btrim(COALESCE(d.details, '')) = btrim(d.title) OR d.details LIKE '%  %')
       ORDER BY d.id LIMIT ?`,
     limit,
   );
