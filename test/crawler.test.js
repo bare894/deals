@@ -362,6 +362,14 @@ test('draftDetails keeps the whole product name and always carries the house sen
   assert.ok(draftDetails({ title: long, store: 'Vijay Sales', category: 'Home & Kitchen' }).startsWith(long), 'a long name is never cut');
 });
 
+test('a name cut at the limit never leaves a double space before the sentence', () => {
+  // The 200-character cut can land on a space; deals 1477 and 1491 came out as "... Graphite  is listed on".
+  const t = 'Whirlpool 10 Kg 5 Star Fully Automatic Top Load Washing Machine with In-Built Heater | 360 Bloomwash Technology | Catalytic Soak | Power Dry Technology | Hard Water Wash (360° Bloomwash Pro, Graphite Grey)';
+  const d = draftDetails({ title: t, store: 'Vijay Sales', category: 'Home & Kitchen' });
+  assert.match(d, /[^ ] is listed on Vijay Sales/, 'one space, not two');
+  assert.doesNotMatch(d, /  /, 'no double space anywhere in the description');
+});
+
 test('detailsFor never leaves a deal as a stub, and differs when a name repeats', async () => {
   const user = await db.get('SELECT id FROM users LIMIT 1');
   const addDeal = (details) => db.run('INSERT INTO deals (submitted_by, title, details, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', user.id, 'existing', details, Date.now(), Date.now());
@@ -413,6 +421,17 @@ test('repairStubDetails rewrites a title-only description and never touches a pe
   assert.equal(kept.details, prose, 'a description a person wrote is never a candidate');
   const second = await repairStubDetails(db, { limit: 10 });
   assert.equal(second.repaired, 0, 'idempotent: nothing left to repair');
+
+  // A drafted description with a double space is repaired too, to the generator's own text.
+  const spaced = await db.get(
+    "INSERT INTO deals (submitted_by, title, details, details_source, category_id, created_at, updated_at) VALUES (?, ?, ?, 'crawler', ?, ?, ?) RETURNING id",
+    user.id, title, `${title}  is listed on Vijay Sales in the Home & Kitchen category. Prices and availability change often, so check the Vijay Sales page for the current price before you buy.`, cat.id, Date.now(), Date.now(),
+  );
+  const third = await repairStubDetails(db, { limit: 10 });
+  assert.equal(third.repaired, 1, 'the double space is repaired');
+  const fixed = await db.get('SELECT details FROM deals WHERE id = ?', spaced.id);
+  assert.doesNotMatch(fixed.details, /  /);
+  await db.run('DELETE FROM deals WHERE id = ?', spaced.id);
 
   await db.run('DELETE FROM offers WHERE deal_id = ?', stub.id);
   await db.run('DELETE FROM deals WHERE id IN (?, ?)', stub.id, person.id);
