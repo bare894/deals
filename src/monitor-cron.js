@@ -29,10 +29,22 @@ export function istParts(date = new Date()) {
   return { date: `${p.year}-${p.month}-${p.day}`, hh: Number(p.hour), mm: Number(p.minute), dow: DOW[p.weekday] };
 }
 
-// Jobs due at this IST minute that have not already run on this date.
+// A job whose slot passed while the app was restarting used to be lost for the day, and for the weekly
+// crawl that meant a whole week: State's last_crawl stayed at 13 Dec because the 21 Dec 04:37 slot fell
+// on a restart. So a slot stays due for CATCH_UP_MINUTES after its time, once per date.
+const CATCH_UP_MINUTES = 6 * 60;
+
+// Jobs due now that have not already run on this date: at or after their IST slot, within the catch-up
+// window, on their weekday when they have one.
 export function dueJobsAt({ date, hh, mm, dow }, lastRun = {}) {
+  const now = hh * 60 + mm;
   return JOBS
-    .filter((j) => j.hh === hh && j.mm === mm && (j.dow === undefined || j.dow === dow) && lastRun[j.name] !== date)
+    .filter((j) => {
+      if (j.dow !== undefined && j.dow !== dow) return false;
+      if (lastRun[j.name] === date) return false;
+      const at = j.hh * 60 + j.mm;
+      return now >= at && now < at + CATCH_UP_MINUTES;
+    })
     .map((j) => j.name);
 }
 
