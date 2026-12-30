@@ -540,6 +540,11 @@ const actions = {
 };
 
 document.addEventListener('click', (e) => {
+  // Sign-in and sign-up entry points. The login and register pages are excluded from analytics, so
+  // sign_in_click is the only thing that reaches GA4 from them (AUTH_EVENTS in analytics.js). No
+  // personal values here: a method and an intent, never an email, a name or a user id.
+  const authEntry = e.target.closest('[data-auth-method]');
+  if (authEntry) track('sign_in_click', { method: authEntry.dataset.authMethod, intent: authEntry.dataset.authIntent || 'sign_in' });
   const tracked = e.target.closest('a[data-track="get_deal"]');
   if (tracked) track('get_deal', { deal_id: tracked.dataset.dealId, store: tracked.dataset.store, link_url: tracked.href });
   if (native) {
@@ -591,7 +596,7 @@ function renderChrome() {
         u
           ? html`<span class="user-chip"><a href="/account" class="avatar" title="Your account (@${u.handle})" aria-label="Your account">${u.handle[0]}</a>
               <button class="linkish hide-sm" data-action="logout">Sign out</button></span>`
-          : html`<a href="/register" data-nav="/register">Join free</a><a href="/login" data-nav="/login">Sign in</a>`
+          : html`<a href="/register" data-nav="/register" data-auth-method="header" data-auth-intent="sign_up">Join free</a><a href="/login" data-nav="/login" data-auth-method="header" data-auth-intent="sign_in">Sign in</a>`
       }
     </nav>
   </div>`);
@@ -1181,7 +1186,7 @@ async function detailPage({ params, alive }) {
           </div>
           <div class="actions">
             ${voteWidget(d, { large: true })}
-            ${!state.user ? html`<a class="small" style="align-self:center" href="/register?next=${encodeURIComponent(location.pathname)}">Join free to vote</a>` : ''}
+            ${!state.user ? html`<a class="small" style="align-self:center" href="/register?next=${encodeURIComponent(location.pathname)}" data-auth-method="inline" data-auth-intent="sign_up">Join free to vote</a>` : ''}
             ${best ? (best.buyUrl
               ? html`<a class="btn btn-primary btn-lg" href="/r/${d.id}/${best.id}" target="_blank" rel="noopener noreferrer" data-track="get_deal" data-deal-id="${d.id}" data-store="${best.store}">Get deal on ${best.store} ↗</a>`
               : html`<a class="btn btn-primary btn-lg" href="/login?next=${encodeURIComponent(location.pathname)}" data-nav>Sign in to get the deal ↗</a>`) : ''}
@@ -1710,16 +1715,16 @@ const OAUTH_ERRORS = {
 };
 
 /** "Continue with Google / Facebook" buttons for whichever providers the server has configured. */
-function socialAuth(query, verb) {
+function socialAuth(query, verb, intent = 'sign_in') {
   const providers = state.oauth || [];
   if (!providers.length) return '';
   const next = encodeURIComponent(nextUrl(query));
   return html`<div class="social-auth">
       ${providers.includes('google')
-        ? html`<a class="btn btn-social btn-google" href="/auth/google/start?next=${next}" data-reload data-provider="google"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>${verb} with Google</a>`
+        ? html`<a class="btn btn-social btn-google" href="/auth/google/start?next=${next}" data-reload data-provider="google" data-auth-method="google" data-auth-intent="${intent}"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>${verb} with Google</a>`
         : ''}
       ${providers.includes('facebook')
-        ? html`<a class="btn btn-social btn-facebook" href="/auth/facebook/start?next=${next}" data-reload data-provider="facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M24 12.07C24 5.41 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.62 23.1 24 18.1 24 12.07z"/></svg>${verb} with Facebook</a>`
+        ? html`<a class="btn btn-social btn-facebook" href="/auth/facebook/start?next=${next}" data-reload data-provider="facebook" data-auth-method="facebook" data-auth-intent="${intent}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M24 12.07C24 5.41 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.62 23.1 24 18.1 24 12.07z"/></svg>${verb} with Facebook</a>`
         : ''}
     </div>
     <div class="or-divider"><span>or use email</span></div>`;
@@ -1739,7 +1744,7 @@ async function loginPage({ query }) {
     'Sign in',
     html`<div class="panel narrow"><h1 style="margin-top:0">Sign in</h1>
       ${nextUrl(query).startsWith('/submit') ? html`<p class="notice info">Create a free account to post your deal: sign in below, or <a href="/register?next=${encodeURIComponent(nextUrl(query))}">join free</a>.</p>` : ''}
-      ${socialAuth(query, 'Continue')}
+      ${socialAuth(query, 'Continue', 'sign_in')}
       <form id="login-form">
         <div class="form-error" hidden></div>
         <div class="field"><label for="l-login">Email or username</label><input id="l-login" name="login" autocomplete="username" required autofocus></div>
@@ -1834,7 +1839,7 @@ async function registerPage({ query }) {
   setPage(
     'Create account',
     html`<div class="panel narrow"><h1 style="margin-top:0">Create your account</h1>
-      ${socialAuth(query, 'Sign up')}
+      ${socialAuth(query, 'Sign up', 'sign_up')}
       <form id="reg-form">
         <div class="form-error" hidden></div>
         <div class="field"><label for="r-email">Email</label><input id="r-email" name="email" type="email" autocomplete="email" required autofocus></div>
@@ -2130,6 +2135,8 @@ function authForm(sel, endpoint, query) {
     const errBox = $('.form-error', form);
     const btn = $('button', form);
     btn.disabled = true;
+    // The attempt, not the outcome: the success event below only fires for people who get in.
+    track('sign_in_click', { method: 'email', intent: endpoint.endsWith('/register') ? 'sign_up' : 'sign_in' });
     try {
       const { user } = await api(endpoint, { method: 'POST', body: Object.fromEntries(new FormData(form)) });
       state.user = user;

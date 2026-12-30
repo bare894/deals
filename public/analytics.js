@@ -11,8 +11,12 @@
   // included) is sent while the visitor is on one. The path is checked on every call because the SPA
   // changes routes without reloading this script.
   const INTERNAL = /^\/(admin|login|account)(\/|$)|^\/deals\/\d+\/edit\/?$/;
+  // Signing in happens ON /login and /register, which are excluded above, so the sign-in events were
+  // being dropped and the funnel started at "logged in" with nothing before it. These named events,
+  // and only these, are let through on those pages; page views, clicks and everything else stay out.
+  const AUTH_EVENTS = /^(sign_in_click|login|sign_up)$/;
   window.gtag = function gtag() {
-    if (arguments[0] === 'event' && INTERNAL.test(location.pathname)) return;
+    if (arguments[0] === 'event' && INTERNAL.test(location.pathname) && !AUTH_EVENTS.test(String(arguments[1] || ''))) return;
     window.dataLayer.push(arguments);
   };
   // Bot backstop: the server strips this script for known crawlers (see src/bots.js), but a bot
