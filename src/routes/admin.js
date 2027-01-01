@@ -3,12 +3,16 @@ import { tx, slugify } from '../db.js';
 import { HttpError, cents, escapeLike, intParam, isUniqueViolation, str } from '../http.js';
 import { registrableDomain } from '../canonicalize.js';
 import { APPROVED_STORES } from './common.js';
+import { runMonitorJob } from '../monitor-cron.js';
 
 const MOD = { auth: true, role: 'moderator' };
 const ADMIN = { auth: true, role: 'admin' };
 const DAY = 24 * 3_600_000;
+// A manual monitor run is a fallback, not a button to mash: one start per five minutes, per process.
+const MONITOR_MANUAL_GAP_MS = 5 * 60_000;
+let monitorLastManual = { at: 0, job: null };
 
-export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }) {
+export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo, monitorSpawn }) {
   // The daily deal crawler (src/crawler.js): its settings, each source's state and the last runs.
   route('GET', '/api/admin/crawler', ADMIN, async () => {
     const runs = await db.all('SELECT run_date, started_at, finished_at, status, stats FROM crawler_runs ORDER BY started_at DESC LIMIT 14');
@@ -30,6 +34,25 @@ export function registerAdminRoutes({ route, db, repo, blocklist, crawler, seo }
     if (crawler.isRunning()) return { started: false, message: 'Already running' };
     crawler.runOnce({ force: true }).catch((err) => console.error(`[crawler] manual run failed: ${err.message}`));
     return { started: true };
+  });
+
+  // Run one SEO monitor job now, in the background (src/monitor-cron.js). The scheduler owns the
+  // timetable; this is the fallback for a run it missed, and it goes through the same function, so
+  // it uses the same refresh token (database first, env var second) and writes the same
+  // "[monitor] <job> exited <code>" line the daily check reads. One job at a time, because two would
+  // race over the same sheet rows, and at most one start every five minutes: a job takes minutes.
+  route('POST', '/api/admin/monitor/run', ADMIN, async ({ body }) => {
+    const job = String((body && body.job) || '').trim();
+    if (!['crawl', 'ga4', 'gsc'].includes(job)) throw new HttpError(400, 'Unknown monitor job');
+    const since = monitorLastManual.at ? Date.now() - monitorLastManual.at : Infinity;
+    if (since < MONITOR_MANUAL_GAP_MS) {
+      const mins = Math.max(1, Math.round(since / 60_000));
+      throw new HttpError(429, `A monitor job was started ${mins} minute(s) ago; wait a few minutes before starting another`);
+    }
+    const started = await runMonitorJob({ db, name: job, manual: true, ...(monitorSpawn ? { spawnFn: monitorSpawn } : {}) });
+    if (!started.started) throw new HttpError(409, started.message);
+    monitorLastManual = { at: Date.now(), job };
+    return { started: true, job, message: 'Started. The result appears in the Railway logs as a [monitor] line.' };
   });
 
   // The SEO monitor's Google connection: which account it holds, and every visit to the consent link
