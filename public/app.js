@@ -545,6 +545,12 @@ document.addEventListener('click', (e) => {
   // personal values here: a method and an intent, never an email, a name or a user id.
   const authEntry = e.target.closest('[data-auth-method]');
   if (authEntry) track('sign_in_click', { method: authEntry.dataset.authMethod, intent: authEntry.dataset.authIntent || 'sign_in' });
+  // Admin: run one SEO monitor job now (POST /api/admin/monitor/run).
+  const monitorBtn = e.target.closest('[data-monitor-job]');
+  if (monitorBtn) {
+    e.preventDefault();
+    startMonitorJob(monitorBtn.dataset.monitorJob, monitorBtn);
+  }
   const tracked = e.target.closest('a[data-track="get_deal"]');
   if (tracked) track('get_deal', { deal_id: tracked.dataset.dealId, store: tracked.dataset.store, link_url: tracked.href });
   if (native) {
@@ -2183,6 +2189,15 @@ async function adminPage({ params, query, alive }) {
       'Admin Mode',
       html`<div class="page-head"><h1>Admin Mode</h1><span class="badge role-${state.user.role}">${state.user.role}</span></div>
       <p class="notice admin-mobile-note">Admin Mode is designed for desktop browsers — some tables may be cramped on small screens.</p>
+      ${isAdmin() ? html`<div class="panel" id="adm-monitor" style="margin:0 0 16px">
+        <h2 style="margin:0 0 6px;font-size:16px">SEO monitor</h2>
+        <p class="small muted" style="margin:0 0 10px">Runs one monitor job now, in the background. It uses the same Google token as the daily run, and the result appears in the Railway logs as a [monitor] line. A job takes a few minutes.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" data-monitor-job="ga4">Run GA4</button>
+          <button class="btn" data-monitor-job="gsc">Run Search Console</button>
+          <button class="btn" data-monitor-job="crawl">Run deal crawl</button>
+        </div>
+      </div>` : ''}
       <div class="admin">
         <nav class="admin-nav" aria-label="Admin sections">
           ${ADMIN_TABS.filter(([, , adminOnly]) => !adminOnly || isAdmin()).map(
@@ -2196,6 +2211,21 @@ async function adminPage({ params, query, alive }) {
   const reload = () => renderRoute();
   const handlers = { reports: adminReports, expiry: adminExpiry, deals: adminDeals, comments: adminComments, users: adminUsers, categories: adminCategories, blocked: adminBlocked, stores: adminStores, feedback: adminFeedback, audit: adminAudit };
   await handlers[tab]({ shell, query, alive, reload, summary });
+}
+
+async function startMonitorJob(job, btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  try {
+    await api('/api/admin/monitor/run', { method: 'POST', body: { job } });
+    toast(`${job} started. Watch the Railway logs for the [monitor] line.`);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
 }
 
 async function modAction(fn, successMsg, reload) {
