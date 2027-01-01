@@ -8,6 +8,7 @@ import { clientIp } from '../src/http.js';
 import { buyUrl, amazonTagFromEnv } from '../src/affiliate.js';
 import { findBlocked } from '../src/blocklist.js';
 import { dealMetaDescription, dealMetaTitle } from '../public/meta.js';
+import { productName } from '../src/seo.js';
 
 test('canonicalization strips tracking noise but keeps product identity', () => {
   const base = 'https://bestbuy.com/site/sony-wh1000xm5/6505727.p?skuId=6505727';
@@ -293,4 +294,23 @@ test('generated meta description and title stay within their limits and stay dis
   assert.ok(t.length <= 65 && t.endsWith(' | ShareDeals'));
   const t2 = dealMetaTitle({ id: 7, title: long }, { disambiguate: true });
   assert.ok(t2.length <= 65 && t2.includes('(#7)') && t2 !== t);
+});
+
+test('the structured-data product name stays inside the merchant name limit', () => {
+  // Store titles are copied verbatim and run to 200 characters; Merchant listings rejects a name
+  // over 150 with "invalid string length in field name".
+  const long = 'Noise ColorFit Pro 5 Max Smart Watch with 1.96 Inch AMOLED Display, Bluetooth Calling, '
+    + 'AI Companion, 100 Sports Modes, 7 Days Battery Life, IP68 Water Resistant, Metallic Finish, Black';
+  assert.ok(long.length > 150);
+  const cut = productName(long);
+  assert.ok(cut.length <= 150, `cut to ${cut.length} characters`);
+  assert.equal(cut, cut.trim());
+  assert.ok(!/[\s,;:|/+\-]$/.test(cut), 'no trailing separator or space');
+  assert.ok(long.startsWith(cut), 'it is a prefix of the store title, nothing invented');
+  // A title inside the limit is left exactly as the store wrote it.
+  assert.equal(productName('Acme Ultra Kettle 1.5L'), 'Acme Ultra Kettle 1.5L');
+  // Whitespace is collapsed, so a title padded with newlines still measures honestly.
+  assert.equal(productName('  Acme   Kettle \n 1.5L '), 'Acme Kettle 1.5L');
+  // One very long word cannot be cut at a space, so it is cut plainly rather than kept whole.
+  assert.equal(productName('X'.repeat(200)).length, 150);
 });

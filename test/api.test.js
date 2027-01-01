@@ -929,6 +929,23 @@ test('crawler user agents get the same page without the analytics script', async
   assert.ok(userHtml.includes('/analytics.js'), 'normal visitors keep analytics');
 });
 
+test('a long store title is cut only in the structured data, never on the page', async () => {
+  const poster = client();
+  await poster.login('poster');
+  const long = ('Acme Extra Long Product Name For Crawlers With Plenty Of Words To Fill The Limit ').repeat(3).trim().slice(0, 190);
+  const r = await poster.post('/api/deals', dealBody('https://shop.com/long-structured-name', { title: long }));
+  assert.equal(r.status, 200);
+  const id = r.data.deal.id;
+  const bare = await fetch(`${base}/deals/${id}`, { redirect: 'manual' });
+  assert.equal(bare.status, 301);
+  const page = await (await fetch(base + bare.headers.get('location'))).text();
+  const product = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(page)[1]);
+  assert.equal(product['@type'], 'Product');
+  assert.ok(product.name.length <= 150, `structured-data name is ${product.name.length} characters`);
+  assert.ok(long.startsWith(product.name), 'it is a prefix of the store title');
+  assert.match(page, new RegExp(`<h1>${long}</h1>`), 'the visible heading keeps the full store title');
+});
+
 test('the browser extension can use the session token in a header instead of the cookie', async () => {
   // Chrome does not reliably attach the site's SameSite cookie to a request started from an
   // extension service worker, so the extension sends the same session token as a bearer header.
