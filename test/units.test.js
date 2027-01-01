@@ -313,4 +313,11 @@ test('the structured-data product name stays inside the merchant name limit', ()
   assert.equal(productName('  Acme   Kettle \n 1.5L '), 'Acme Kettle 1.5L');
   // One very long word cannot be cut at a space, so it is cut plainly rather than kept whole.
   assert.equal(productName('X'.repeat(200)).length, 150);
+  // Store titles joined by " | " end on a whole segment, not half of one: the live Prestige title
+  // used to come out as "... | Easy to".
+  const piped = 'Prestige PIC 16.0 Plus 2000 Watts Induction Cooktop | 4KV Surge Protection | 8 Preset Indian Menu Option with Timer | Soft Touch Button | Easy to clean | Portable | Black';
+  const name = productName(piped);
+  assert.ok(name.length <= 150);
+  assert.ok(name.endsWith('| Soft Touch Button'), `ends on a whole segment: ${name.slice(-30)}`);
+  assert.ok(piped.startsWith(name));
 });
