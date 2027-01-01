@@ -9,6 +9,22 @@ const SITE = 'ShareDeals';
 const SITE_TITLE = 'ShareDeals.in | The Best Online Deals and Bargains in India';
 const SITE_DESC = "Find and share the best deals on India's top online stores, voted on by the community.";
 const clipText = (t, max) => (t.length <= max ? t : t.slice(0, max - 1).replace(/\s+\S*$/, '') + '.');
+// Google's merchant listings reject a product name longer than 150 characters ("invalid string
+// length in field name"), and store titles copied verbatim run to 200, so 122 of the live deal
+// pages carry a name Google will not take. Only the structured-data name is shortened: the page
+// title, H1, meta description and share text keep the store's own words. The cut lands on a word
+// boundary with any trailing separator dropped, so the name still reads like a product name
+// instead of a chopped string.
+const PRODUCT_NAME_MAX = 150;
+export function productName(title) {
+  const s = String(title ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= PRODUCT_NAME_MAX) return s;
+  const cut = s.slice(0, PRODUCT_NAME_MAX);
+  const space = cut.lastIndexOf(' ');
+  // Only cut at a space that keeps most of the allowance; a single 160-character word is cut plainly.
+  const base = space >= PRODUCT_NAME_MAX * 0.6 ? cut.slice(0, space) : cut;
+  return base.replace(/[\s,;:|/+\-–—]+$/, '').trim();
+}
 const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || '');
 const LIST_LIMIT = 60;
 
@@ -385,7 +401,7 @@ export function createSeo({ db, repo }) {
     const product = {
       '@context': 'https://schema.org',
       '@type': 'Product',
-      name: d.title,
+      name: productName(d.title),
       ...(realImage(base, d) ? { image: [realImage(base, d)] } : {}),
       description: (d.details || productDescription(d)).slice(0, 5000),
       ...(d.category ? { category: d.category.name } : {}),
