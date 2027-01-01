@@ -64,6 +64,42 @@ export async function monitorRefreshToken(db, env = process.env) {
   return env.GOOGLE_REFRESH_TOKEN || '';
 }
 
+const running = new Set();
+
+/** Jobs this process is running right now, so a manual run never overlaps a scheduled one. */
+export function monitorJobsRunning() {
+  return [...running];
+}
+
+/**
+ * Start one monitor job in a child process. The scheduler and the admin "run now" route both come
+ * through here, so they resolve the refresh token the same way (database first, env var second) and
+ * write the same "[monitor] <job> exited <code>" line the daily check reads in the Railway logs.
+ * Returns as soon as the child is spawned; the outcome arrives in the log when it closes.
+ */
+export async function runMonitorJob({ db = null, env = process.env, name, spawnFn = spawn, log = console.log, manual = false } = {}) {
+  if (!JOBS.some((j) => j.name === name)) throw new Error(`unknown monitor job: ${name}`);
+  if (running.has(name)) return { started: false, message: `${name} is already running` };
+  running.add(name);
+  log(`[monitor] starting ${name}${manual ? ' (manual)' : ''}`);
+  const refreshToken = await monitorRefreshToken(db, env);
+  const child = spawnFn(process.execPath, [path.join(root, 'scripts', 'seo-monitor.mjs'), name], {
+    cwd: root, env: refreshToken ? { ...env, GOOGLE_REFRESH_TOKEN: refreshToken } : env,
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  child.on('error', (e) => {
+    running.delete(name);
+    log(`[monitor] ${name} failed to start: ${e.message}`);
+  });
+  child.on('close', (code) => {
+    running.delete(name);
+    log(`[monitor] ${name} exited ${code}${out.trim() ? `: ${out.trim().slice(-300)}` : ''}`);
+  });
+  return { started: true, job: name };
+}
+
 export function startMonitorCron({ log = console.log, spawnFn = spawn, intervalMs = 30_000, db = null } = {}) {
   if (process.env.SEO_MONITOR_CRON !== '1') return null;
   const missing = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'].filter((k) => !process.env[k]);
@@ -72,20 +108,12 @@ export function startMonitorCron({ log = console.log, spawnFn = spawn, intervalM
     return null;
   }
   const lastRun = {};
+  // A consent completed at /oauth-callback lands in the database; it wins over the env var, so a
+  // fresh token takes effect on the next job without touching Railway variables.
   const run = async (name) => {
     lastRun[name] = istParts().date; // mark at start so slow jobs never overlap
-    log(`[monitor] starting ${name}`);
-    // A consent completed at /oauth-callback lands in the database; it wins over the env var, so a
-    // fresh token takes effect on the next job without touching Railway variables.
-    const refreshToken = await monitorRefreshToken(db, process.env);
-    const child = spawnFn(process.execPath, [path.join(root, 'scripts', 'seo-monitor.mjs'), name], {
-      cwd: root, env: refreshToken ? { ...process.env, GOOGLE_REFRESH_TOKEN: refreshToken } : process.env,
-    });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', (e) => log(`[monitor] ${name} failed to start: ${e.message}`));
-    child.on('close', (code) => log(`[monitor] ${name} exited ${code}${out.trim() ? `: ${out.trim().slice(-300)}` : ''}`));
+    const started = await runMonitorJob({ db, name, spawnFn, log });
+    if (!started.started) log(`[monitor] ${name} skipped: ${started.message}`);
   };
   const tick = () => { for (const name of dueJobsAt(istParts(), lastRun)) run(name).catch((e) => log(`[monitor] ${name} could not start: ${e.message}`)); };
   tick();

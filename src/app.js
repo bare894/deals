@@ -103,6 +103,8 @@ export function createApp({
   crawlJob = process.env.NODE_ENV === 'production' && process.env.CRAWLER_ENABLED !== '0',
   crawlerSources = [souledStoreSource(), vijaySalesSource(), flipkartSource()],
   crawlerConfig = crawlerConfigFromEnv(),
+  // The child-process spawner the SEO monitor uses (tests pass a fake so no real job runs).
+  monitorSpawn,
 }) {
   const { route, match } = createRouter();
   const priceDrop = createPriceDropNotifier({ db, mailer, baseUrl: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), delayMs: priceDropDelayMs });
@@ -117,7 +119,7 @@ export function createApp({
   const indexNow = createIndexNow({ db, baseUrl: (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), enabled: indexNowEnabled });
   const blocklist = createBlocklist(db);
   const crawler = createCrawler({ db, repo, blocklist, push, indexNow, resolveUrl, approvedStores, sources: crawlerSources, config: crawlerConfig });
-  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, stores: () => storesWithExtras(db, approvedStores), crawler };
+  const ctx = { route, db, repo, seo, push, mailer, notifySignup, blocklist, publicBase: () => (publicUrl || 'https://www.sharedeals.in').replace(/\/$/, ''), rateLimit, scraper, resolveUrl, secureCookies, oauthProviders: oauth.enabled, approvedStores, stores: () => storesWithExtras(db, approvedStores), crawler, monitorSpawn };
   registerAuthRoutes(ctx);
   registerDealRoutes(ctx);
   registerOfferRoutes(ctx);
