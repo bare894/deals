@@ -16,14 +16,30 @@ const clipText = (t, max) => (t.length <= max ? t : t.slice(0, max - 1).replace(
 // boundary with any trailing separator dropped, so the name still reads like a product name
 // instead of a chopped string.
 const PRODUCT_NAME_MAX = 150;
+// Words that leave a name hanging ("... | Easy to") when a cut lands right after one.
+const NAME_TAIL_WORDS = new Set(['to', 'with', 'for', 'and', 'or', 'of', 'in', 'on', 'by', 'from', 'the', 'a', 'an', 'plus']);
 export function productName(title) {
   const s = String(title ?? '').replace(/\s+/g, ' ').trim();
   if (s.length <= PRODUCT_NAME_MAX) return s;
+  // These store titles are segments joined by " | ". Ending on a segment boundary keeps whole
+  // phrases ("... | Soft Touch Button") instead of half of one ("... | Easy to"), so try that first
+  // and only fall back to a word cut when it would throw most of the name away.
+  const parts = s.split(' | ');
+  if (parts.length > 1) {
+    let out = parts[0];
+    for (const part of parts.slice(1)) {
+      if (out.length + 3 + part.length > PRODUCT_NAME_MAX) break;
+      out += ` | ${part}`;
+    }
+    if (out.length >= PRODUCT_NAME_MAX / 2) return out;
+  }
   const cut = s.slice(0, PRODUCT_NAME_MAX);
   const space = cut.lastIndexOf(' ');
   // Only cut at a space that keeps most of the allowance; a single 160-character word is cut plainly.
   const base = space >= PRODUCT_NAME_MAX * 0.6 ? cut.slice(0, space) : cut;
-  return base.replace(/[\s,;:|/+\-–—]+$/, '').trim();
+  const words = base.replace(/[\s,;:|/+\-\u2013\u2014]+$/, '').trim().split(' ');
+  while (words.length > 8 && NAME_TAIL_WORDS.has(words[words.length - 1].toLowerCase().replace(/[^\w&]/g, ''))) words.pop();
+  return words.join(' ');
 }
 const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || '');
 const LIST_LIMIT = 60;
